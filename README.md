@@ -6,7 +6,7 @@ plugin, and a test that OpenDraft's plugin architecture does what it promises.
 The Sidekick keeps **to-dos and material held for later inside the script**:
 
 - Select part of the script and **drag it onto a task type** in the Sidekick
-  panel, **tap a type** to file the selection, use **Tools → Sidekick**, or
+  panel, **tap a type** to file a task, use **Tools → Sidekick**, or
   press **⌥⌘T** (To Do) / **⌥⌘K** (Hold for Later); Ctrl+Alt on Windows/Linux.
 - Each task keeps a **subject**, the **selected content with its formatting**
   (scene headings, dialogue, bold, italic…), where it came from, a note and a
@@ -17,9 +17,13 @@ The Sidekick keeps **to-dos and material held for later inside the script**:
 - **Keep** types (Hold for Later, Cut but Keep, Alternate Version, Idea Bank,
   Reference) store the content for later: **Insert** puts it back into the
   script, formatting and all, and marks it used.
-- **Go to** finds the text in the script again — after edits and after an
-  FDX or Fountain round trip.
-- Hide types you don't use, or add your own, per script.
+- **Go to** highlights the full copied selection or returns the caret to the
+  saved location for moved text and cursor-only tasks. For moved text, use
+  **Go to** followed by **Insert** to restore it in place.
+- Under **Task types**, choose whether each type copies or moves selected text
+  and whether it requires a selection, accepts a cursor, or needs no script link.
+  Hold for Later and Cut but Keep move text by default. To Do accepts a cursor,
+  and Idea Bank can be used for standalone notes.
 - A status-bar count, a **Sidekick tasks** report (Tools → Analytics →
   Reports, with CSV and PDF export) and a **Markdown export** (File → Export).
 

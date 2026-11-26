@@ -11,6 +11,7 @@ import type { PluginExporter, PluginReport, ReportTable } from '@core/plugins/re
 import { readData } from './data';
 import { DEFAULT_KEEP_TYPE_ID, DEFAULT_TYPE_ID, findType, isPending, PLUGIN_ID, type SidekickData, type Task } from './model';
 import { fileSelectionWithFeedback, tr, typeLabel } from './actions';
+import { sidekickScriptPlugin } from './script';
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -58,7 +59,7 @@ export function toMarkdown(data: SidekickData, title: string): string {
       const where = task.source.sceneHeading ? ` — *${task.source.sceneHeading}*` : '';
       const status = type?.kind === 'keep' || task.status === 'in-progress' ? ` (${tr(`status.${task.status}`)})` : '';
       out.push(`${box} **${task.subject.replace(/\*/g, '\\*')}**${status}${where}`);
-      for (const line of task.excerpt.text.split('\n')) out.push(`  > ${line}`);
+      if (task.excerpt.text) for (const line of task.excerpt.text.split('\n')) out.push(`  > ${line}`);
       if (task.note.trim()) out.push('', `  ${oneLine(task.note)}`);
       out.push('');
     }
@@ -79,6 +80,9 @@ export const exporter: PluginExporter = {
 /** Mod-Alt-T files the selection as a To Do; Mod-Alt-K holds it for later. */
 export const SidekickShortcuts = Extension.create({
   name: 'odSidekickShortcuts',
+  addProseMirrorPlugins() {
+    return [sidekickScriptPlugin];
+  },
   addKeyboardShortcuts() {
     return {
       'Mod-Alt-t': () => fileSelectionWithFeedback(this.editor, DEFAULT_TYPE_ID),

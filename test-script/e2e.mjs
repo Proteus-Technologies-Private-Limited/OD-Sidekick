@@ -13,10 +13,11 @@
  *   1. dragging a selected dialogue line onto "Polish Dialogue" files it,
  *      keeping the element and its formatting, and the script keeps its text
  *      (the drag events are dispatched — see dragSelectionTo);
- *   2. tapping a type files the selection (the touch route);
+ *   2. tapping Hold for Later moves the selection and saves its location;
  *   3. File → Export → Fountain writes the tasks into the file, and importing
  *      that file brings them back;
- *   4. at phone size the panel opens and fits without sideways scrolling.
+ *   4. task types can be edited and accept cursor-only or standalone tasks;
+ *   5. at phone size the panel fits and Go to reveals the selection.
  *
  * Screenshots go to test-script/output/e2e/. Exits non-zero on the first failure.
  */
@@ -139,6 +140,9 @@ async function main() {
     await page.locator('.plugin-panel-tabs__tab', { hasText: /sidekick/i }).click();
     await page.locator('.sk-panel').waitFor();
     check(await page.locator('.sk-chip').count() === 15, 'the panel offers the 15 built-in task types');
+    const headerButtons = await page.locator('.plugin-panel-tabs__content > .plugin-panel-tabs__close').evaluateAll((buttons) =>
+      buttons.map((button) => ({ left: button.getBoundingClientRect().left, right: button.getBoundingClientRect().right })));
+    check(headerButtons.length === 2 && headerButtons[0].right <= headerButtons[1].left, 'the pop-out and close buttons have separate hit areas');
 
     // 1. Drag a selected dialogue line onto a type.
     // The script's own words, element by element (innerText also carries page
@@ -147,6 +151,11 @@ async function main() {
     // they are left out of the comparison.
     const scriptText = () => page.evaluate(() => [...document.querySelectorAll('.ProseMirror .screenplay-element')]
       .map((el) => el.textContent.replace(/\s*\(CONT'D\)/gi, '')));
+    await page.evaluate(() => {
+      const editor = document.querySelector('.ProseMirror').editor;
+      const from = editor.view.posAtDOM(editor.view.dom.querySelector('.dialogue'), 0);
+      editor.chain().setTextSelection({ from, to: from + 4 }).setMark('bold').run();
+    });
     const before = await scriptText();
     const line = await selectElement(page, '.dialogue', 0);
     await page.waitForTimeout(200); // ProseMirror reads the DOM selection on selectionchange
@@ -155,6 +164,7 @@ async function main() {
     check(await page.locator('.sk-card').count() === 1, 'dragging a selection onto Polish Dialogue files one task');
     check(await page.locator('.sk-group__heading', { hasText: 'Polish Dialogue' }).count() === 1, 'the task is under Polish Dialogue');
     check(await page.locator('.sk-card .sk-excerpt .dialogue').count() === 1, 'its excerpt keeps the dialogue element');
+    check(await page.locator('.sk-card .sk-excerpt .dialogue strong').count() === 1, 'its excerpt keeps the inline formatting');
     check((await page.locator('.sk-card .sk-excerpt').innerText()).trim() === line.text.trim(), 'its excerpt is the dragged text');
     const after = await scriptText();
     const changed = before.findIndex((text, i) => text !== after[i]);
@@ -166,9 +176,18 @@ async function main() {
 
     // 2. The tap route.
     await selectElement(page, '.action', 1);
+    const beforeMove = await scriptText();
     await page.locator('.sk-chip', { hasText: 'Hold for Later' }).click();
     await page.locator('.sk-group__heading', { hasText: 'Hold for Later' }).waitFor({ timeout: 5000 });
     check(await page.locator('.sk-card').count() === 2, 'tapping Hold for Later files the selection');
+    check(JSON.stringify(await scriptText()) !== JSON.stringify(beforeMove), 'Hold for Later removes the selected text from the editor');
+    const movePosition = await page.evaluate(() => document.querySelector('.ProseMirror').editor.state.selection.from);
+    await page.locator('.sk-group').filter({ has: page.getByRole('button', { name: /^Hold for Later/ }) }).getByRole('button', { name: 'Go to' }).click();
+    const restored = await page.evaluate(() => {
+      const { selection } = document.querySelector('.ProseMirror').editor.state;
+      return selection.empty ? selection.from : -1;
+    });
+    check(restored === movePosition, 'Go to places the cursor where text was moved');
     check(await page.locator('.sk-status').innerText().then((t) => t.includes('2')), 'the status bar counts 2 pending');
 
     // The plugin tab strip stays beside the panel and on screen, however tall
@@ -213,14 +232,17 @@ async function main() {
     });
     await fresh.waitForTimeout(300);
     await fresh.locator('.sk-card').filter({ has: fresh.locator('.sk-excerpt .dialogue') }).locator('.sk-action', { hasText: 'Go to' }).click();
-    await fresh.waitForTimeout(900); // smooth scroll
+    await fresh.waitForFunction(() => {
+      const selection = getSelection();
+      return selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).getBoundingClientRect().top >= 0;
+    });
     const shown = await fresh.evaluate(() => {
       const sel = getSelection();
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return { selected: '', visible: false };
       const r = sel.getRangeAt(0).getBoundingClientRect();
       return { selected: sel.toString(), visible: r.top >= 0 && r.bottom <= innerHeight && r.height > 0 };
     });
-    check(shown.selected.length > 0 && shown.visible, `Go to selects the task's text and scrolls it into view ("${shown.selected.slice(0, 30)}")`);
+    check(shown.selected === line.text && shown.visible, `Go to selects the complete formatted passage and scrolls it into view ("${shown.selected}")`);
 
     // A file dropped outside the editor (here on the Sidekick panel) is still
     // imported: core's window-level HTML5 fallback, which replaced Tauri's
@@ -244,6 +266,36 @@ async function main() {
       });
     check(true, 'the dropped file was imported');
     await freshContext.close();
+
+    const beforeCut = await scriptText();
+    await selectElement(page, '.dialogue', 0);
+    await dragSelectionTo(page, 'Cut but Keep');
+    await page.getByRole('button', { name: /^Cut but Keep .*task/ }).waitFor();
+    check(!(await scriptText()).includes(line.text), 'dragging to a move type removes its text from the editor');
+    const cutTask = page.locator('.sk-group').filter({ has: page.getByRole('button', { name: /^Cut but Keep .*task/ }) });
+    await cutTask.getByRole('button', { name: 'Go to', exact: true }).click();
+    await cutTask.getByRole('button', { name: 'Insert', exact: true }).click();
+    check(JSON.stringify(await scriptText()) === JSON.stringify(beforeCut), 'Go to then Insert restores the moved line in place without adding a screenplay element');
+    check(await page.locator('.ProseMirror .dialogue').first().locator('strong').count() === 1, 'the restored dialogue retains its formatting');
+    await page.keyboard.press('ArrowRight');
+
+    await page.locator('.sk-chip', { hasText: /^To Do$/ }).click();
+    const cursorTask = page.locator('.sk-group').filter({ has: page.getByRole('button', { name: /^To Do .*task/ }) }).locator('.sk-card');
+    check(await cursorTask.getByRole('button', { name: 'Go to' }).count() === 1 && await cursorTask.locator('.sk-excerpt').count() === 0, 'To Do can be filed from the cursor alone');
+
+    await page.locator('.sk-chip', { hasText: /^Idea Bank$/ }).click();
+    const ideaTask = page.locator('.sk-group').filter({ has: page.getByRole('button', { name: /^Idea Bank .*task/ }) }).locator('.sk-card');
+    await ideaTask.waitFor();
+    check(await ideaTask.getByRole('button', { name: 'Go to' }).count() === 0 && await ideaTask.locator('.sk-excerpt').count() === 0, 'standalone tasks have no source controls');
+
+    await page.getByRole('button', { name: 'Task types' }).click();
+    await page.getByRole('button', { name: 'Edit Hold for Later behavior' }).click();
+    const holdSettings = page.locator('.sk-types__list li').filter({ has: page.getByRole('button', { name: 'Edit Hold for Later behavior' }) });
+    await holdSettings.getByLabel('Selected text').selectOption('copy');
+    await holdSettings.getByLabel('Script link').selectOption('optional');
+    await page.getByRole('button', { name: 'Task types' }).click();
+    const holdChip = page.locator('.sk-chip', { hasText: /^Hold for Later$/ });
+    check(await holdChip.getAttribute('aria-disabled') === 'false' && (await holdChip.getAttribute('title')).includes('Copy text to Sidekick'), 'type settings update the chip behavior');
     await context.close();
 
     // ── Phone size ──
@@ -267,6 +319,15 @@ async function main() {
     check(layers.closeTop === null || layers.closeTop >= layers.padTop, 'its close button sits below the status-bar inset');
     const chipBox = await small.locator('.sk-chip').first().boundingBox();
     check(chipBox && chipBox.height >= 36, `type chips are big enough to tap (${chipBox && Math.round(chipBox.height)}px)`);
+    await small.evaluate(() => {
+      const editor = document.querySelector('.ProseMirror').editor;
+      const from = editor.view.posAtDOM(editor.view.dom.querySelector('.dialogue'), 0);
+      editor.commands.setTextSelection({ from, to: from + 4 });
+    });
+    await small.locator('.sk-chip', { hasText: 'Polish Dialogue' }).click();
+    await small.getByRole('button', { name: 'Go to' }).click();
+    await small.locator('.sk-panel').waitFor({ state: 'hidden' });
+    check(await small.locator('.ProseMirror .sk-script-selection').innerText() === line.text.slice(0, 4), 'Go to closes the phone overlay and highlights the selected text');
     await phone.close();
 
     const mine = errors.filter((e) => /sidekick|od-sidekick/i.test(e));
