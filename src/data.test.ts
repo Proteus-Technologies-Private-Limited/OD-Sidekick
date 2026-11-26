@@ -5,9 +5,9 @@
 import { describe, it, expect } from 'vitest';
 import {
   addCustomType, addTask, normalizeData, removeCustomType, removeTask, restoreTask,
-  setTypeHidden, suggestSubject, updateTask,
+  setTypeBehavior, setTypeHidden, suggestSubject, updateTask,
 } from './data';
-import { BUILT_IN_TYPES, emptyData, isPending, visibleTypes, type Excerpt, type TaskSource } from './model';
+import { BUILT_IN_TYPES, emptyData, findType, isPending, visibleTypes, type Excerpt, type TaskSource } from './model';
 
 const excerpt = (text: string): Excerpt => ({
   content: [{ type: 'action', content: [{ type: 'text', text, marks: [{ type: 'bold' }] }] }],
@@ -94,6 +94,14 @@ describe('task types for a script', () => {
     const added = addCustomType(emptyData(), { label: 'Mine', kind: 'track', color: '#123456' });
     const withTask = addTask(added.data, { typeId: added.type.id, excerpt: excerpt('x'), source }).data;
     expect(() => removeCustomType(withTask, added.type.id)).toThrow(/still use/);
+  });
+
+  it('keeps built-in overrides and custom behavior after reopening the script', () => {
+    const override = setTypeBehavior(emptyData(), 'hold', { textAction: 'copy' });
+    const { data, type } = addCustomType(override, { label: 'Table read', kind: 'track', color: '#123456', scriptLink: 'optional' });
+    const reopened = normalizeData(JSON.parse(JSON.stringify(data)));
+    expect(findType(reopened, 'hold')).toMatchObject({ textAction: 'copy', scriptLink: 'required' });
+    expect(findType(reopened, type.id)).toMatchObject({ textAction: 'copy', scriptLink: 'optional' });
   });
 });
 

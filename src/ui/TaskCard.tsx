@@ -7,8 +7,8 @@ import type { Editor } from '@tiptap/core';
 import { useTranslation } from 'react-i18next';
 import { FaCopy, FaCrosshairs, FaFileImport, FaStickyNote, FaTrash } from 'react-icons/fa';
 import { updateData, updateTask, type TaskPatch } from '../data';
-import { KEEP_STATUSES, PLUGIN_ID, TRACK_STATUSES, type Task, type TaskType } from '../model';
-import { insertExcerpt, renderExcerpt, revealInScript } from '../script';
+import { KEEP_STATUSES, PANEL_ID, PLUGIN_ID, TRACK_STATUSES, type Task, type TaskType } from '../model';
+import { hasScriptSource, insertExcerpt, renderExcerpt, revealInScript } from '../script';
 import { notify, typeLabel } from '../actions';
 import { ExcerptView } from './ExcerptView';
 import { TypeIcon } from './icons';
@@ -68,17 +68,22 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
     else if (next !== task.subject) save({ subject: next });
   };
 
-  const goTo = () => {
+  const goTo = (event: React.MouseEvent<HTMLButtonElement>) => {
     if (!editor || editor.isDestroyed) return onError(t('errors.noEditor'));
-    const found = revealInScript(editor, task.excerpt, task.source);
+    const panel = event.currentTarget.closest('.plugin-panel-tabs__content');
+    const overlay = panel && getComputedStyle(panel).position === 'fixed';
+    const found = revealInScript(editor, task.excerpt, task.source, !overlay);
     if (!found) void notify(t('task.notFound'), 'error');
-    else if (!found.exact) void notify(t('task.sceneOnly'), 'info');
+    else {
+      if (overlay) document.dispatchEvent(new CustomEvent('plugin-panel:close', { detail: { panelId: PANEL_ID } }));
+      if (!found.exact && task.source.navigation !== 'cursor') void notify(t('task.locationOnly'), 'info');
+    }
   };
 
   const insert = () => {
     if (!editor || editor.isDestroyed) return onError(t('errors.noEditor'));
     try {
-      insertExcerpt(editor, task.excerpt);
+      insertExcerpt(editor, task.excerpt, task.source);
     } catch (err) {
       return onError(t('errors.insertFailed', { message: err instanceof Error ? err.message : String(err) }));
     }
@@ -110,6 +115,8 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
   };
 
   const statuses = kind === 'track' ? TRACK_STATUSES : KEEP_STATUSES;
+  const canGoTo = hasScriptSource(task.excerpt, task.source);
+  const hasExcerpt = Boolean(task.excerpt.text);
   const scene = task.source.sceneHeading ? t('task.from', { scene: task.source.sceneHeading }) : t('task.noScene');
 
   return (
@@ -158,10 +165,10 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
           {!type && <option value={task.typeId}>{t('panel.other')}</option>}
           {types.map((option) => <option key={option.id} value={option.id}>{typeLabel(option)}</option>)}
         </select>
-        <span className="sk-card__scene" title={scene}>{scene}</span>
+        {canGoTo && <span className="sk-card__scene" title={scene}>{scene}</span>}
       </div>
 
-      <ExcerptView editor={editor} excerpt={task.excerpt} />
+      {hasExcerpt && <ExcerptView editor={editor} excerpt={task.excerpt} />}
 
       {noteOpen && (
         <>
@@ -179,15 +186,21 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
       )}
 
       <div className="sk-card__actions">
-        <button type="button" className="sk-action" onClick={goTo} title={t('task.goToTitle')}>
-          <FaCrosshairs aria-hidden /> {t('task.goTo')}
-        </button>
-        <button type="button" className="sk-action" onClick={insert} title={t('task.insertTitle')}>
-          <FaFileImport aria-hidden /> {t('task.insert')}
-        </button>
-        <button type="button" className="sk-action" onClick={() => void copy()} aria-live="polite">
-          <FaCopy aria-hidden /> {copied ? t('task.copied') : t('task.copy')}
-        </button>
+        {canGoTo && (
+          <button type="button" className="sk-action" onClick={goTo} title={t(task.source.navigation === 'cursor' ? 'task.goToCursorTitle' : 'task.goToTitle')}>
+            <FaCrosshairs aria-hidden /> {t('task.goTo')}
+          </button>
+        )}
+        {hasExcerpt && (
+          <>
+            <button type="button" className="sk-action" onClick={insert} title={t(task.source.navigation === 'cursor' ? 'task.insertMovedTitle' : 'task.insertTitle')}>
+              <FaFileImport aria-hidden /> {t('task.insert')}
+            </button>
+            <button type="button" className="sk-action" onClick={() => void copy()} aria-live="polite">
+              <FaCopy aria-hidden /> {copied ? t('task.copied') : t('task.copy')}
+            </button>
+          </>
+        )}
         {!noteOpen && (
           <button type="button" className="sk-action" onClick={() => setNoteOpen(true)}>
             <FaStickyNote aria-hidden /> {t('task.addNote')}

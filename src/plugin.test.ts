@@ -3,8 +3,10 @@
  * the trips core promises for plugin document data — save/reopen, Fountain
  * and FDX — through core's real code.
  */
-import { describe, it, expect, beforeEach } from 'vitest';
-import { PluginRegistry } from '@core/plugins/registry';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import type { Editor } from '@tiptap/core';
+import { EditorState, TextSelection, type Transaction } from '@tiptap/pm/state';
+import { PluginRegistry, pluginRegistry } from '@core/plugins/registry';
 import { usePluginDataStore } from '@core/stores/pluginDataStore';
 import { exportFountain } from '@core/utils/fountainExporter';
 import { exportFDX } from '@core/utils/fdxExporter';
@@ -12,11 +14,14 @@ import { parseScreenplayImport } from '@core/utils/importScreenplay';
 import { hydrateEditorStoresFromContent } from '@core/utils/hydrateStores';
 import { stripSaveMetadata } from '@core/utils/saveContent';
 import { i18next } from '@core/i18n';
-import { addTask, readData, updateData } from './data';
-import { PANEL_ID, PLUGIN_ID, emptyData, type TaskSource } from './model';
+import { testSchema } from '@core/test/screenplaySchema';
+import { addTask, readData, setTypeBehavior, updateData } from './data';
+import { PANEL_ID, PLUGIN_ID, emptyData, findType, type TaskSource } from './model';
 import { sidekickPlugin } from './plugin';
 import { registerTranslations } from './i18n';
 import { buildReport, toMarkdown } from './outputs';
+import { canFile, fileSelection } from './actions';
+import { locate } from './script';
 
 const source: TaskSource = { sceneHeading: 'INT. KITCHEN - NIGHT', sceneUid: null, sceneIndex: 0, elementType: 'action' };
 const doc = { type: 'doc', content: [{ type: 'sceneHeading', content: [{ type: 'text', text: 'INT. KITCHEN - NIGHT' }] }, { type: 'action', content: [{ type: 'text', text: 'Anna waits.' }] }] };
@@ -42,7 +47,7 @@ describe('registration', () => {
     expect(registry.getPanels('status-bar')).toHaveLength(1);
     const menu = registry.getMenuItems('Tools')[0];
     expect(menu.children?.map((c) => c.id)).toEqual(['od-sidekick-open', 'od-sidekick-sep', 'od-sidekick-add-todo', 'od-sidekick-add-hold', 'od-sidekick-add-to']);
-    // One "Add Selection To" item per visible type.
+    // One "Add Task To" item per visible type.
     expect(menu.children?.[4].children).toHaveLength(15);
     expect(registry.getReports().map((r) => r.id)).toEqual(['od-sidekick-tasks']);
     expect(registry.getExporters().map((e) => e.extension)).toEqual(['md']);
@@ -82,6 +87,64 @@ describe('the record in the script', () => {
     const xml = exportFDX(doc, 'T', undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { pluginData: usePluginDataStore.getState().data });
     expect(xml).toContain(`<Plugin Id="${PLUGIN_ID}">`);
     expect(xml).toContain('&lt;b&gt;came&lt;/b&gt;');
+  });
+});
+
+describe('filing from the editor', () => {
+  function editorWithText(select: boolean, allowChanges = true) {
+    const script = testSchema.nodeFromJSON(doc);
+    const from = script.child(0).nodeSize + 1;
+    const to = from + 'Anna'.length;
+    let state = EditorState.create({ doc: script, selection: TextSelection.create(script, from, select ? to : from) });
+    return {
+      get state() { return state; },
+      isDestroyed: false,
+      isEditable: true,
+      view: { dispatch(tr: Transaction) { if (allowChanges) state = state.apply(tr); } },
+    } as unknown as Editor;
+  }
+
+  it('copies or moves the text according to the saved type settings', () => {
+    const editor = editorWithText(true);
+    expect(fileSelection(editor, 'hold')).toMatchObject({ ok: true, task: { excerpt: { text: 'Anna' }, source: { navigation: 'cursor' } } });
+    expect(editor.state.doc.lastChild?.textContent).toBe(' waits.');
+    const [task] = readData().tasks;
+    const { from } = editor.state.selection;
+    expect(locate(editor.state.doc, task.excerpt, task.source)).toEqual({ from, to: from, exact: false });
+
+    updateData((data) => setTypeBehavior(data, 'hold', { textAction: 'copy' }));
+    const other = editorWithText(true);
+    expect(fileSelection(other, 'hold')).toMatchObject({ ok: true, task: { source: { navigation: 'selection' } } });
+    expect(other.state.doc.lastChild?.textContent).toBe('Anna waits.');
+  });
+
+  it('handles required, optional and unlinked tasks with a collapsed selection', () => {
+    const editor = editorWithText(false);
+    expect(canFile(editor, findType(readData(), 'hold'))).toBe(false);
+    expect(fileSelection(editor, 'hold').ok).toBe(false);
+    expect(fileSelection(editor, 'todo')).toMatchObject({ ok: true, task: { excerpt: { text: '' }, source: { navigation: 'cursor' } } });
+    expect(fileSelection(editorWithText(true), 'idea')).toMatchObject({ ok: true, task: { excerpt: { text: '' }, source: { navigation: 'none' } } });
+  });
+
+  it('leaves the script intact if storing the excerpt fails', () => {
+    const editor = editorWithText(true);
+    const save = vi.spyOn(pluginRegistry, 'setDocumentData').mockImplementationOnce(() => { throw new Error('Document data limit'); });
+    const log = vi.spyOn(console, 'error').mockImplementationOnce(() => {});
+    try {
+      expect(fileSelection(editor, 'hold').ok).toBe(false);
+      expect(editor.state.doc.lastChild?.textContent).toBe('Anna waits.');
+      expect(readData().tasks).toHaveLength(0);
+    } finally {
+      save.mockRestore();
+      log.mockRestore();
+    }
+  });
+
+  it('rolls back the saved excerpt if the editor filters the deletion', () => {
+    const editor = editorWithText(true, false);
+    expect(fileSelection(editor, 'hold').ok).toBe(false);
+    expect(editor.state.doc.lastChild?.textContent).toBe('Anna waits.');
+    expect(readData().tasks).toHaveLength(0);
   });
 });
 

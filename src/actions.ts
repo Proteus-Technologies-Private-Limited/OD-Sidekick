@@ -3,12 +3,13 @@
  * shortcuts and drops, so each does exactly the same thing.
  */
 import type { Editor } from '@tiptap/core';
+import type { EditorState } from '@tiptap/pm/state';
 import { pluginRegistry } from '@core/plugins/registry';
 import { i18next } from '@core/i18n';
 import { showToast } from '@core/components/Toast';
-import { addTask, readData, updateData } from './data';
-import { findType, PANEL_ID, PLUGIN_ID, type Task } from './model';
-import { captureSelection, type Capture } from './script';
+import { addTask, readData, removeTask, updateData } from './data';
+import { findType, PANEL_ID, PLUGIN_ID, type Task, type TaskType } from './model';
+import { captureExternalDrop, captureSelection, draggedSelection, emptyExcerpt, moveSelection, sourceAt, unlinkedSource, type Capture } from './script';
 
 export const tr = (key: string, options?: Record<string, unknown>): string =>
   String(i18next.t(`${PLUGIN_ID}:${key}`, options ?? {}));
@@ -36,7 +37,7 @@ export async function notify(text: string, type: 'info' | 'success' | 'error' = 
 export type FileResult = { ok: true; task: Task } | { ok: false; error: string };
 
 /** File an already-captured excerpt under a type. */
-export function fileCapture(capture: Capture, typeId: string): FileResult {
+function fileCapture(capture: Capture, typeId: string): FileResult {
   let created: Task | null = null;
   const error = updateData((data) => {
     const result = addTask(data, { typeId, excerpt: capture.excerpt, source: capture.source });
@@ -47,17 +48,54 @@ export function fileCapture(capture: Capture, typeId: string): FileResult {
   return { ok: true, task: created };
 }
 
-/** File the editor's current selection under a type. */
-export function fileSelection(editor: Editor | null, typeId: string): FileResult {
-  if (!editor || editor.isDestroyed) return { ok: false, error: tr('errors.noEditor') };
-  let capture: Capture | null;
+function fileFromEditor(editor: Editor, type: TaskType, origin: EditorState): FileResult {
+  if (type.scriptLink === 'none') return fileCapture({ excerpt: emptyExcerpt, source: unlinkedSource }, type.id);
+
+  const capture = captureSelection(origin);
+  if (!capture) {
+    if (type.scriptLink === 'required') return { ok: false, error: tr('errors.noSelection') };
+    const source = sourceAt(origin.doc, origin.selection.head, 'cursor');
+    return fileCapture({ excerpt: emptyExcerpt, source }, type.id);
+  }
+  if (type.textAction === 'copy') return fileCapture(capture, type.id);
+
+  const { state, view } = editor;
+  if (!editor.isEditable || state.doc !== origin.doc) return { ok: false, error: tr('errors.moveFailed') };
+  const transaction = moveSelection(state, origin.selection);
+  if (!transaction.docChanged) return { ok: false, error: tr('errors.moveFailed') };
+  const source = sourceAt(transaction.doc, transaction.selection.from, 'cursor');
+
+  // Store the excerpt before deleting it. Core may reject the write or the editor transaction.
+  const result = fileCapture({ ...capture, source }, type.id);
+  if (!result.ok) return result;
   try {
-    capture = captureSelection(editor.state);
+    if (editor.state.doc === state.doc && !editor.isDestroyed) view.dispatch(transaction);
+  } catch (err) {
+    console.error('[sidekick] could not move the editor selection', err);
+  }
+  if (editor.state.doc.eq(state.doc)) {
+    const error = updateData((data) => removeTask(data, result.task.id));
+    return { ok: false, error: error ? tr('errors.saveFailed', { message: error }) : tr('errors.moveFailed') };
+  }
+  return result;
+}
+
+/** File from the current editor, a drag from this editor, or an outside drop. */
+export function fileSelection(editor: Editor | null, typeId: string, drop?: DataTransfer): FileResult {
+  if (!editor || editor.isDestroyed) return { ok: false, error: tr('errors.noEditor') };
+  const type = findType(readData(), typeId);
+  if (!type) return { ok: false, error: tr('errors.noType') };
+  try {
+    if (!drop) return fileFromEditor(editor, type, editor.state);
+    if (type.scriptLink === 'none') return { ok: false, error: tr('errors.dropFailed') };
+    const origin = draggedSelection(editor, drop);
+    if (origin) return fileFromEditor(editor, type, origin);
+    if (type.textAction === 'move') return { ok: false, error: tr('errors.moveDrop') };
+    const capture = captureExternalDrop(editor.schema, drop);
+    return capture ? fileCapture(capture, typeId) : { ok: false, error: tr('errors.dropFailed') };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
-  if (!capture) return { ok: false, error: tr('errors.noSelection') };
-  return fileCapture(capture, typeId);
 }
 
 /** File the selection from a menu or shortcut: open the panel and confirm, or say why not. */
@@ -73,9 +111,11 @@ export function fileSelectionWithFeedback(editor: Editor | null, typeId: string)
   return true;
 }
 
-/** Whether there is a selection worth filing (for disabling menu items). */
-export function hasSelection(editor: Editor | null): boolean {
-  return !!editor && !editor.isDestroyed && !editor.state.selection.empty;
+export function canFile(editor: Editor | null, type: TaskType | undefined): boolean {
+  if (!editor || editor.isDestroyed || !type) return false;
+  if (type.scriptLink === 'none') return true;
+  if (editor.state.selection.empty) return type.scriptLink === 'optional';
+  return type.textAction === 'copy' || editor.isEditable;
 }
 
 /** Ask core which editor is open, for code that is not handed one. */

@@ -13,6 +13,8 @@ import { useMemo, useSyncExternalStore } from 'react';
 import { pluginRegistry } from '@core/plugins/registry';
 import {
   DATA_VERSION,
+  BUILT_IN_TYPES,
+  DEFAULT_BEHAVIOR,
   PLUGIN_ID,
   emptyData,
   findType,
@@ -25,6 +27,7 @@ import {
   type TaskSource,
   type TaskStatus,
   type TaskType,
+  type TaskTypeBehavior,
   KEEP_STATUSES,
   TRACK_STATUSES,
 } from './model';
@@ -47,11 +50,23 @@ function normalizeExcerpt(raw: unknown): Excerpt {
 
 function normalizeSource(raw: unknown): TaskSource {
   const s = isObject(raw) ? raw : {};
-  return {
+  const source: TaskSource = {
     sceneHeading: strOrNull(s.sceneHeading),
     sceneUid: strOrNull(s.sceneUid),
     sceneIndex: Number.isInteger(s.sceneIndex) ? (s.sceneIndex as number) : null,
     elementType: strOrNull(s.elementType),
+  };
+  if (s.navigation === 'selection' || s.navigation === 'cursor' || s.navigation === 'none') source.navigation = s.navigation;
+  if (isObject(s.anchor) && typeof s.anchor.offset === 'number' && Number.isSafeInteger(s.anchor.offset) && s.anchor.offset >= 0) {
+    source.anchor = { offset: s.anchor.offset, before: str(s.anchor.before).slice(-32), after: str(s.anchor.after).slice(0, 32) };
+  }
+  return source;
+}
+
+function normalizeBehavior(raw: Record<string, unknown>, fallback: TaskTypeBehavior): TaskTypeBehavior {
+  return {
+    textAction: raw.textAction === 'move' || raw.textAction === 'copy' ? raw.textAction : fallback.textAction,
+    scriptLink: raw.scriptLink === 'required' || raw.scriptLink === 'optional' || raw.scriptLink === 'none' ? raw.scriptLink : fallback.scriptLink,
   };
 }
 
@@ -68,6 +83,7 @@ function normalizeType(raw: unknown): TaskType | null {
     color: /^#[0-9a-f]{3,8}$/i.test(str(raw.color)) ? str(raw.color) : '#7c8aa5',
     icon: 'custom',
     builtIn: false,
+    ...normalizeBehavior(raw, DEFAULT_BEHAVIOR),
   };
 }
 
@@ -86,7 +102,13 @@ export function normalizeData(raw: unknown): SidekickData {
     tasks: [],
     customTypes,
     hiddenTypeIds: (Array.isArray(raw.hiddenTypeIds) ? raw.hiddenTypeIds : []).filter((id): id is string => typeof id === 'string'),
+    typeOverrides: {},
   };
+  const overrides = isObject(raw.typeOverrides) ? raw.typeOverrides : {};
+  for (const type of BUILT_IN_TYPES) {
+    const override = overrides[type.id];
+    if (isObject(override)) data.typeOverrides[type.id] = normalizeBehavior(override, type);
+  }
   const seen = new Set<string>();
   for (const item of Array.isArray(raw.tasks) ? raw.tasks : []) {
     if (!isObject(item) || !str(item.id) || seen.has(str(item.id))) continue;
@@ -217,7 +239,7 @@ export function restoreTask(data: SidekickData, task: Task, index: number): Side
   return { ...data, tasks };
 }
 
-export function addCustomType(data: SidekickData, input: { label: string; kind: TaskKind; color: string; hint?: string }): { data: SidekickData; type: TaskType } {
+export function addCustomType(data: SidekickData, input: Partial<TaskTypeBehavior> & { label: string; kind: TaskKind; color: string; hint?: string }): { data: SidekickData; type: TaskType } {
   const label = input.label.trim();
   if (!label) throw new Error('A task type needs a name.');
   if (data.customTypes.concat().some((type) => type.label.toLowerCase() === label.toLowerCase())) {
@@ -231,8 +253,17 @@ export function addCustomType(data: SidekickData, input: { label: string; kind: 
     color: input.color,
     icon: 'custom',
     builtIn: false,
+    ...normalizeBehavior(input, DEFAULT_BEHAVIOR),
   };
   return { data: { ...data, customTypes: [...data.customTypes, type] }, type };
+}
+
+export function setTypeBehavior(data: SidekickData, typeId: string, patch: Partial<TaskTypeBehavior>): SidekickData {
+  const type = findType(data, typeId);
+  if (!type) return data;
+  const behavior = normalizeBehavior(patch, type);
+  if (type.builtIn) return { ...data, typeOverrides: { ...data.typeOverrides, [typeId]: behavior } };
+  return { ...data, customTypes: data.customTypes.map((custom) => custom.id === typeId ? { ...custom, ...behavior } : custom) };
 }
 
 /** Remove a type the writer added; refused while tasks still use it. */

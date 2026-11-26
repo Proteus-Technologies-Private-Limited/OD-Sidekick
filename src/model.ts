@@ -15,9 +15,15 @@ import type { JSONContent } from '@tiptap/core';
 export const PLUGIN_ID = 'od-sidekick';
 export const PANEL_ID = 'od-sidekick-panel';
 /** Bump when the stored shape changes; `normalizeData` upgrades older records. */
-export const DATA_VERSION = 1;
+export const DATA_VERSION = 2;
 
 export type TaskKind = 'track' | 'keep';
+export type TextAction = 'copy' | 'move';
+export type ScriptLink = 'required' | 'optional' | 'none';
+export interface TaskTypeBehavior {
+  textAction: TextAction;
+  scriptLink: ScriptLink;
+}
 export type TrackStatus = 'open' | 'in-progress' | 'done';
 export type KeepStatus = 'kept' | 'used';
 export type TaskStatus = TrackStatus | KeepStatus;
@@ -31,7 +37,7 @@ export type TaskIcon =
   | 'feedback' | 'question' | 'setup' | 'production'
   | 'hold' | 'darling' | 'alternate' | 'idea' | 'reference' | 'custom';
 
-export interface TaskType {
+export interface TaskType extends TaskTypeBehavior {
   id: string;
   /** English name; `labelKey` translates it. */
   label: string;
@@ -66,6 +72,17 @@ export interface TaskSource {
   sceneIndex: number | null;
   /** The element type the selection started in. */
   elementType: string | null;
+  /** Older tasks used text lookup without an explicit navigation mode. */
+  navigation?: 'selection' | 'cursor' | 'none';
+  anchor?: SourceAnchor;
+}
+
+export interface SourceAnchor {
+  /** ProseMirror offset from the start of the scene (or the script before it). */
+  offset: number;
+  /** Nearby text on either side of the position within its scene. */
+  before: string;
+  after: string;
 }
 
 export interface Task {
@@ -91,6 +108,8 @@ export interface SidekickData {
   customTypes: TaskType[];
   /** Built-in types the writer hid from the drop grid (their tasks stay). */
   hiddenTypeIds: string[];
+  /** Per-script overrides for the built-in types. */
+  typeOverrides: Record<string, TaskTypeBehavior>;
 }
 
 const t = (id: string) => ({ labelKey: `${PLUGIN_ID}:types.${id}.label`, hintKey: `${PLUGIN_ID}:types.${id}.hint` });
@@ -99,7 +118,7 @@ const t = (id: string) => ({ labelKey: `${PLUGIN_ID}:types.${id}.label`, hintKey
  * The task types every script starts with: ten to track and five to keep.
  * Colours are mid-tone so they read on both the light and dark themes.
  */
-export const BUILT_IN_TYPES: readonly TaskType[] = [
+const builtInTypes: readonly Omit<TaskType, keyof TaskTypeBehavior>[] = [
   { id: 'todo', label: 'To Do', hint: 'Anything that still needs doing here.', kind: 'track', color: '#4a9eff', icon: 'todo', builtIn: true, ...t('todo') },
   { id: 'rewrite', label: 'Rewrite', hint: 'Works in idea, not yet on the page.', kind: 'track', color: '#e8833a', icon: 'rewrite', builtIn: true, ...t('rewrite') },
   { id: 'dialogue', label: 'Polish Dialogue', hint: 'Lines to sharpen, cut or give a voice.', kind: 'track', color: '#d65db1', icon: 'dialogue', builtIn: true, ...t('dialogue') },
@@ -117,16 +136,27 @@ export const BUILT_IN_TYPES: readonly TaskType[] = [
   { id: 'reference', label: 'Reference', hint: 'Keep for tone, research or inspiration.', kind: 'keep', color: '#6f8f6f', icon: 'reference', builtIn: true, ...t('reference') },
 ];
 
+export const DEFAULT_BEHAVIOR: TaskTypeBehavior = { textAction: 'copy', scriptLink: 'required' };
+
+const builtInBehavior: Record<string, Partial<TaskTypeBehavior>> = {
+  todo: { scriptLink: 'optional' },
+  hold: { textAction: 'move' },
+  darling: { textAction: 'move' },
+  idea: { scriptLink: 'none' },
+};
+
+export const BUILT_IN_TYPES: readonly TaskType[] = builtInTypes.map((type) => ({ ...type, ...DEFAULT_BEHAVIOR, ...builtInBehavior[type.id] }));
+
 export const DEFAULT_TYPE_ID = 'todo';
 export const DEFAULT_KEEP_TYPE_ID = 'hold';
 
 export function emptyData(): SidekickData {
-  return { version: DATA_VERSION, tasks: [], customTypes: [], hiddenTypeIds: [] };
+  return { version: DATA_VERSION, tasks: [], customTypes: [], hiddenTypeIds: [], typeOverrides: {} };
 }
 
 /** Every type a script can use: the built-in ones, then its own. */
 export function allTypes(data: SidekickData): TaskType[] {
-  return [...BUILT_IN_TYPES, ...data.customTypes];
+  return [...BUILT_IN_TYPES.map((type) => ({ ...type, ...data.typeOverrides[type.id] })), ...data.customTypes];
 }
 
 /** The types offered for filing (hidden built-ins left out). */

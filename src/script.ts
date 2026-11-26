@@ -7,9 +7,10 @@
  * against the real screenplay schema without a browser.
  */
 import { DOMParser as PMDOMParser, DOMSerializer, Fragment, Slice, type Schema, type Node as PMNode } from '@tiptap/pm/model';
-import { TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Editor } from '@tiptap/core';
-import type { Excerpt, TaskSource } from './model';
+import type { Excerpt, SourceAnchor, TaskSource } from './model';
 
 /** How much of a selection is kept, so one stray Select All cannot fill the script. */
 export const MAX_EXCERPT_CHARS = 20_000;
@@ -19,12 +20,15 @@ export interface Capture {
   source: TaskSource;
 }
 
+export const emptyExcerpt: Excerpt = { content: [], openStart: 0, openEnd: 0, text: '' };
+export const unlinkedSource: TaskSource = { sceneHeading: null, sceneUid: null, sceneIndex: null, elementType: null, navigation: 'none' };
+
 function textOf(slice: Slice): string {
   return slice.content.textBetween(0, slice.content.size, '\n\n', '\n').trim();
 }
 
 /** The scene (heading, uid, index) a document position sits in. */
-export function sceneAt(doc: PMNode, pos: number): Omit<TaskSource, 'elementType'> {
+export function sceneAt(doc: PMNode, pos: number): Pick<TaskSource, 'sceneHeading' | 'sceneUid' | 'sceneIndex'> {
   let heading: PMNode | null = null;
   let index = -1;
   doc.forEach((child, offset) => {
@@ -39,6 +43,22 @@ export function sceneAt(doc: PMNode, pos: number): Omit<TaskSource, 'elementType
     sceneHeading: found ? found.textContent.trim() || null : null,
     sceneUid: found && typeof found.attrs.sceneUid === 'string' && found.attrs.sceneUid ? found.attrs.sceneUid : null,
     sceneIndex: index >= 0 ? index : null,
+  };
+}
+
+export function sourceAt(doc: PMNode, pos: number, navigation: 'selection' | 'cursor'): TaskSource {
+  const scene = sceneRangeAt(doc, pos);
+  const { text, positions } = indexText(doc, scene);
+  const index = positions.indexOf(pos);
+  return {
+    ...sceneAt(doc, pos),
+    elementType: doc.resolve(pos).parent.type.name,
+    navigation,
+    anchor: {
+      offset: pos - scene.from,
+      before: index < 0 ? '' : text.slice(Math.max(0, index - 32), index),
+      after: index < 0 ? '' : text.slice(index, index + 32),
+    },
   };
 }
 
@@ -68,41 +88,32 @@ export function captureSelection(state: EditorState): Capture | null {
   if (!excerpt) return null;
   return {
     excerpt,
-    source: { ...sceneAt(state.doc, from), elementType: state.doc.resolve(from).parent.type.name },
+    source: sourceAt(state.doc, from, 'selection'),
   };
 }
 
-/**
- * What a drop on the panel carries, best first:
- * 1. the slice ProseMirror is dragging out of this editor — exact, with marks;
- * 2. `text/html` from anywhere (another script, a web page), read through the
- *    screenplay schema so only what the script can hold survives;
- * 3. `text/plain`, one Action per paragraph.
- */
-export function captureDrop(editor: Editor, data: DataTransfer | null): Capture | null {
-  const { state, view } = editor;
-  const dragging = (view as unknown as { dragging?: { slice: Slice } | null }).dragging;
-  if (dragging?.slice && dragging.slice.content.size > 0) {
-    // A drag out of the editor starts from its selection, so that is where it came from.
-    const fromSelection = captureSelection(state);
-    const excerpt = excerptFromSlice(dragging.slice);
-    if (excerpt) {
-      return {
-        excerpt,
-        source: fromSelection?.source ?? { sceneHeading: null, sceneUid: null, sceneIndex: null, elementType: null },
-      };
-    }
-  }
-  const html = data?.getData('text/html');
+/** Delete a moved range and keep the caret at its start. */
+export function moveSelection(state: EditorState, selection: Selection): Transaction {
+  const tr = state.tr.setSelection(selection);
+  // Deleting the exact range preserves the opening element when the cut starts
+  // at its first character. The open slice can then rejoin it on insertion.
+  if (selection instanceof TextSelection) tr.delete(selection.from, selection.to);
+  else tr.deleteSelection();
+  return tr.setSelection(Selection.near(tr.doc.resolve(tr.mapping.map(selection.from, -1))));
+}
+
+/** Read outside text through the screenplay schema, with plain text as a fallback. */
+export function captureExternalDrop(schema: Schema, data: DataTransfer): Capture | null {
+  const html = data.getData('text/html');
   if (html) {
-    const slice = sliceFromHtml(state.schema, html);
+    const slice = sliceFromHtml(schema, html);
     const excerpt = slice && excerptFromSlice(slice);
-    if (excerpt) return { excerpt, source: { sceneHeading: null, sceneUid: null, sceneIndex: null, elementType: null } };
+    if (excerpt) return { excerpt, source: unlinkedSource };
   }
-  const text = data?.getData('text/plain');
+  const text = data.getData('text/plain');
   if (text?.trim()) {
-    const excerpt = excerptFromSlice(sliceFromText(state.schema, text));
-    if (excerpt) return { excerpt, source: { sceneHeading: null, sceneUid: null, sceneIndex: null, elementType: null } };
+    const excerpt = excerptFromSlice(sliceFromText(schema, text));
+    if (excerpt) return { excerpt, source: unlinkedSource };
   }
   return null;
 }
@@ -131,90 +142,135 @@ function sliceFromText(schema: Schema, text: string): Slice {
 export interface Located {
   from: number;
   to: number;
-  /** True when the text itself was found; false when only its scene was. */
+  /** True when the saved selection was found. Cursor targets are collapsed. */
   exact: boolean;
 }
 
-/** The first line of the excerpt worth searching for. */
-function firstLineOf(excerpt: Excerpt): string {
-  return excerpt.text.split('\n').map((l) => l.trim()).find((l) => l.length >= 3) ?? excerpt.text.trim();
+interface SceneRange {
+  from: number;
+  end: number;
 }
 
-/**
- * Where a task's text is now. Positions move as the script is edited, and an
- * FDX or Fountain round trip renumbers everything, so the text is searched
- * for — first inside the scene it came from, then anywhere — and the scene
- * heading is the fallback.
- */
-export function locate(doc: PMNode, excerpt: Excerpt, source: TaskSource): Located | null {
-  // Searched by its start (a long line may since have been edited near its
-  // end); a hit selects the whole first line when it is all still there.
-  const line = firstLineOf(excerpt);
-  const needle = line.slice(0, 120);
-  const hits: Array<{ from: number; to: number }> = [];
-  if (needle) {
-    doc.descendants((node, pos) => {
-      if (!node.isTextblock) return true;
-      const text = node.textContent;
-      let at = text.indexOf(needle);
-      while (at >= 0) {
-        const length = text.startsWith(line, at) ? line.length : needle.length;
-        hits.push(textRange(node, pos, at, length));
-        at = text.indexOf(needle, at + 1);
-      }
-      return false;
-    });
-  }
-  const scene = findScene(doc, source);
-  if (hits.length) {
-    const inScene = scene ? hits.find((h) => h.from >= scene.from && h.from < scene.end) : undefined;
-    return { ...(inScene ?? hits[0]), exact: true };
-  }
-  return scene ? { from: scene.from + 1, to: scene.from + 1, exact: false } : null;
+function sceneRanges(doc: PMNode) {
+  const heads: Array<{ from: number; node: PMNode }> = [];
+  doc.forEach((node, from) => {
+    if (node.type.name === 'sceneHeading') heads.push({ from, node });
+  });
+  return heads.map((head, i) => ({ ...head, end: heads[i + 1]?.from ?? doc.content.size }));
 }
 
-/**
- * The document position of a text offset inside a textblock, counting the way
- * `textContent` does: text by character, and a leaf such as a hard break by
- * its leaf text (one "\n").
- */
-function posAtTextOffset(block: PMNode, blockPos: number, offset: number): number {
-  let seen = 0;
-  let result = blockPos + 1 + block.content.size;
-  let done = false;
-  block.forEach((child, childOffset) => {
-    if (done) return;
-    const start = blockPos + 1 + childOffset;
-    const length = child.isText ? child.text!.length : child.textContent.length;
-    if (child.isText ? offset <= seen + length : offset < seen + length) {
-      result = child.isText ? start + (offset - seen) : start;
-      done = true;
-      return;
+function sceneRangeAt(doc: PMNode, pos: number): SceneRange {
+  const scenes = sceneRanges(doc);
+  const next = scenes.findIndex((scene) => scene.from > pos);
+  const previous = next < 0 ? scenes[scenes.length - 1] : scenes[next - 1];
+  return previous ?? { from: 0, end: scenes[0]?.from ?? doc.content.size };
+}
+
+function findScene(doc: PMNode, source: TaskSource): SceneRange | null {
+  const scenes = sceneRanges(doc);
+  if (source.anchor && source.sceneIndex === null) return { from: 0, end: scenes[0]?.from ?? doc.content.size };
+  const byUid = source.sceneUid ? scenes.find((scene) => scene.node.attrs.sceneUid === source.sceneUid) : undefined;
+  if (byUid) return byUid;
+  if (!source.sceneHeading) return null;
+  const heading = source.sceneHeading.trim().toUpperCase();
+  const matches = (scene: (typeof scenes)[number]) => scene.node.textContent.trim().toUpperCase() === heading;
+  const indexed = source.sceneIndex === null ? undefined : scenes[source.sceneIndex];
+  return indexed && matches(indexed) ? indexed : scenes.find(matches) ?? null;
+}
+
+/** Search text spans across inline marks, hard breaks and screenplay elements. */
+function indexText(doc: PMNode, range: SceneRange = { from: 0, end: doc.content.size }) {
+  const parts: string[] = [];
+  const positions: number[] = [];
+  let length = 0;
+  let blockSeen = false;
+
+  const append = (value: string, from: number, to: number) => {
+    parts.push(value);
+    for (let i = 0; i < value.length; i++) positions[length + i] = Math.min(from + i, to);
+    length += value.length;
+    positions[length] = to;
+  };
+
+  doc.nodesBetween(range.from, range.end, (node, pos) => {
+    if (node.isTextblock || (node.isBlock && node.isLeaf)) {
+      const start = node.isTextblock ? pos + 1 : pos;
+      if (blockSeen) append('\n\n', positions[length], start);
+      else positions[length] = start;
+      blockSeen = true;
     }
-    seen += length;
+    if (node.isText) append(node.text!, pos, pos + node.nodeSize);
+    else if (node.isLeaf) append('\n', pos, pos + node.nodeSize);
   });
-  return result;
+  return { text: parts.join(''), positions };
 }
 
-/** A text offset and length inside a textblock, as document positions. */
-function textRange(block: PMNode, blockPos: number, offset: number, length: number): { from: number; to: number } {
-  return { from: posAtTextOffset(block, blockPos, offset), to: posAtTextOffset(block, blockPos, offset + length) };
-}
+/** Find the insertion point again using its surrounding text, then its scene offset. */
+function resolveAnchor(doc: PMNode, scene: SceneRange, anchor: SourceAnchor): number | null {
+  if (scene.end <= scene.from) return null;
+  const guess = Math.min(scene.from + anchor.offset, scene.end - 1);
+  const { text, positions } = indexText(doc, scene);
+  const atGuess = positions.indexOf(guess);
+  if (atGuess >= 0 && text.slice(Math.max(0, atGuess - anchor.before.length), atGuess) === anchor.before &&
+      text.slice(atGuess, atGuess + anchor.after.length) === anchor.after && doc.resolve(guess).parent.inlineContent) return guess;
 
-function findScene(doc: PMNode, source: TaskSource): { from: number; end: number } | null {
-  const heads: Array<{ pos: number; node: PMNode }> = [];
-  doc.forEach((child, offset) => {
-    if (child.type.name === 'sceneHeading') heads.push({ pos: offset, node: child });
-  });
-  let i = source.sceneUid ? heads.findIndex((h) => h.node.attrs.sceneUid === source.sceneUid) : -1;
-  if (i < 0 && source.sceneHeading) {
-    const wanted = source.sceneHeading.trim().toUpperCase();
-    const matches = heads.map((h, idx) => (h.node.textContent.trim().toUpperCase() === wanted ? idx : -1)).filter((idx) => idx >= 0);
-    // Several scenes can share a heading; the one at the same place wins.
-    i = matches.find((idx) => idx === source.sceneIndex) ?? matches[0] ?? -1;
+  let best: { pos: number; score: number; distance: number } | undefined;
+  for (let offset = 0; offset < positions.length; offset++) {
+    const pos = positions[offset];
+    const distance = Math.abs(pos - guess);
+    let left = 0;
+    while (left < anchor.before.length && anchor.before[anchor.before.length - 1 - left] === text[offset - 1 - left]) left++;
+    let right = 0;
+    while (right < anchor.after.length && anchor.after[right] === text[offset + right]) right++;
+    const matched = left + right;
+    const score = matched >= Math.min(4, anchor.before.length + anchor.after.length) ? matched + Math.min(left, right) : 0;
+    if ((!best || score > best.score || (score === best.score && distance < best.distance)) && doc.resolve(pos).parent.inlineContent) {
+      best = { pos, score, distance };
+    }
   }
-  if (i < 0) return null;
-  return { from: heads[i].pos, end: heads[i + 1]?.pos ?? doc.content.size };
+  return best?.pos ?? null;
+}
+
+export function hasScriptSource(excerpt: Excerpt, source: TaskSource): boolean {
+  if (source.navigation) return source.navigation !== 'none';
+  return Boolean(excerpt.text || source.sceneUid || source.sceneHeading);
+}
+
+export function locate(doc: PMNode, excerpt: Excerpt, source: TaskSource): Located | null {
+  if (!hasScriptSource(excerpt, source)) return null;
+  const scene = findScene(doc, source);
+  const anchor = scene && source.anchor ? resolveAnchor(doc, scene, source.anchor) : null;
+  if (source.navigation === 'cursor') return anchor === null ? null : { from: anchor, to: anchor, exact: false };
+
+  // The slice retains whitespace around the selection and ignores changes to marks.
+  let needle = excerpt.text;
+  try {
+    const raw = excerptSlice(doc.type.schema, excerpt).content;
+    const text = raw.textBetween(0, raw.size, '\n\n', '\n');
+    if (text.trim() === needle) needle = text;
+  } catch {
+    // Excerpts saved with another schema can still be found by their plain text.
+  }
+
+  if (needle) {
+    const { text, positions } = indexText(doc);
+    let best: (Located & { inScene: boolean; distance: number }) | undefined;
+    for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+      const from = positions[at];
+      const to = positions[at + needle.length];
+      if (!doc.resolve(from).parent.inlineContent || !doc.resolve(to).parent.inlineContent ||
+          doc.textBetween(from, to, '\n\n', '\n') !== needle) continue;
+      const inScene = !!scene && from >= scene.from && from < scene.end;
+      if (anchor !== null && !inScene) continue;
+      const distance = anchor === null ? from : Math.abs(from - anchor);
+      if (!best || (inScene && !best.inScene) || (inScene === best.inScene && distance < best.distance)) {
+        best = { from, to, exact: true, inScene, distance };
+      }
+    }
+    if (best) return { from: best.from, to: best.to, exact: true };
+  }
+  const fallback = anchor ?? (scene ? scene.from + 1 : null);
+  return fallback === null ? null : { from: fallback, to: fallback, exact: false };
 }
 
 /** The nearest ancestor of `el` that scrolls vertically. */
@@ -226,41 +282,84 @@ function scrollParent(el: HTMLElement | null): HTMLElement | null {
   return null;
 }
 
-/**
- * Scroll the script so document position `pos` sits a third of the way down
- * the view. ProseMirror's own scrollIntoView does not move OpenDraft's
- * paginated, zoomable page, so this scrolls the page's container directly —
- * the way core's scene navigator does.
- */
+/** Scroll the active editor's page container, using coordinates after layout. */
 export function scrollToPosition(editor: Editor, pos: number): void {
+  if (editor.isDestroyed) return;
   const { view } = editor;
-  const container = scrollParent(view.dom as HTMLElement);
+  const container = view.dom.closest<HTMLElement>('.editor-main') ?? scrollParent(view.dom);
   if (!container) return;
-  try {
-    const coords = view.coordsAtPos(Math.max(0, Math.min(pos, view.state.doc.content.size)));
-    const box = container.getBoundingClientRect();
-    const target = container.scrollTop + (coords.top - box.top) - container.clientHeight / 3;
-    container.scrollTo({ top: Math.max(0, target), behavior: 'smooth' });
-  } catch (err) {
-    console.warn('[sidekick] could not scroll to the task in the script', err);
-  }
+  const coords = view.coordsAtPos(Math.max(0, Math.min(pos, view.state.doc.content.size)), 1);
+  const box = container.getBoundingClientRect();
+  const target = container.scrollTop + coords.top - box.top - container.clientHeight / 3;
+  container.scrollTo({ top: Math.max(0, target), behavior: 'instant' });
 }
 
-/** Select the task's text (or its scene) and bring it into view. Null when it is nowhere. */
-export function revealInScript(editor: Editor, excerpt: Excerpt, source: TaskSource): Located | null {
-  const found = locate(editor.state.doc, excerpt, source);
-  if (!found) return null;
+function scrollToSelection(editor: Editor): void {
+  const selection = editor.state.selection;
+  const win = editor.view.dom.ownerDocument.defaultView ?? window;
+  // Give the panel dismissal and page layout a frame before reading coordinates.
+  win.requestAnimationFrame(() => win.requestAnimationFrame(() => {
+    if (editor.isDestroyed || !editor.state.selection.eq(selection)) return;
+    try {
+      scrollToPosition(editor, selection.from);
+    } catch (err) {
+      console.warn('[sidekick] could not scroll to the task in the script', err);
+    }
+  }));
+}
+
+const highlightKey = new PluginKey<DecorationSet>('sidekickHighlight');
+const dragMime = 'application/x-od-sidekick-drag';
+const editorDrags = new WeakMap<Editor['view'], { token: string; state: EditorState }>();
+
+export function draggedSelection(editor: Editor, data: DataTransfer): EditorState | null {
+  const drag = editorDrags.get(editor.view);
+  return drag && data.getData(dragMime) === drag.token ? drag.state : null;
+}
+
+export const sidekickScriptPlugin = new Plugin({
+  key: highlightKey,
+  state: {
+    init: () => DecorationSet.empty,
+    apply(tr, decorations) {
+      if (tr.getMeta(highlightKey) && !tr.selection.empty) {
+        return DecorationSet.create(tr.doc, [Decoration.inline(tr.selection.from, tr.selection.to, { class: 'sk-script-selection' })]);
+      }
+      return tr.docChanged || tr.selectionSet ? DecorationSet.empty : decorations;
+    },
+  },
+  props: { decorations: (state) => highlightKey.getState(state) },
+  view(view) {
+    const start = (event: DragEvent) => {
+      const dragging = view.dragging as (typeof view.dragging & { node?: TextSelection });
+      if (!event.dataTransfer || !dragging || dragging.node || view.state.selection.empty) return;
+      const token = Math.random().toString(36).slice(2);
+      event.dataTransfer.setData(dragMime, token);
+      editorDrags.set(view, { token, state: view.state });
+    };
+    const end = () => editorDrags.delete(view);
+    // ProseMirror writes the drag payload first. Tag it before it leaves the editor.
+    view.dom.addEventListener('dragstart', start);
+    view.dom.addEventListener('dragend', end);
+    return {
+      destroy() {
+        end();
+        view.dom.removeEventListener('dragstart', start);
+        view.dom.removeEventListener('dragend', end);
+      },
+    };
+  },
+});
+
+/** Select the copied range, or place a caret at the saved position. */
+export function revealInScript(editor: Editor, excerpt: Excerpt, source: TaskSource, focus = true): Located | null {
   const { state, view } = editor;
-  const selection = TextSelection.create(state.doc, found.from, found.to);
-  view.dispatch(state.tr.setSelection(selection));
-  // Focus without letting the browser jump the page, then scroll ourselves
-  // once the selection is drawn.
-  try {
-    (view.dom as HTMLElement).focus({ preventScroll: true });
-  } catch {
-    view.focus();
-  }
-  requestAnimationFrame(() => scrollToPosition(editor, found.from));
+  const found = locate(state.doc, excerpt, source);
+  if (!found) return null;
+  const selection = TextSelection.between(state.doc.resolve(found.from), state.doc.resolve(found.to));
+  view.dispatch(state.tr.setSelection(selection).setMeta(highlightKey, !focus));
+  if (focus) view.focus();
+  scrollToSelection(editor);
   return found;
 }
 
@@ -272,20 +371,28 @@ export function excerptSlice(schema: Schema, excerpt: Excerpt): Slice {
 }
 
 /**
- * The transaction that puts an excerpt back: as whole elements of their own,
- * with their formatting, below the element the cursor is in — never merged
- * into it, never replacing what is selected. The inserted text ends up
- * selected, so the writer sees what came in.
- *
- * A selection that started or ended inside an element was stored "open" there;
- * re-inserting it open would glue it onto the neighbouring element, so it goes
- * back closed. Content that cannot stand at the top level of the script (a
- * cell of a dual-dialogue column, say) goes in at the cursor instead.
+ * Restore moved text into its original gap using the slice's open edges.
+ * At other destinations insert whole screenplay elements below the selection.
  */
-export function insertTransaction(state: EditorState, excerpt: Excerpt): Transaction {
-  const schema = state.schema;
-  const nodes = Fragment.fromJSON(schema, excerpt.content);
-  const { $to } = state.selection;
+export function insertTransaction(state: EditorState, excerpt: Excerpt, source?: TaskSource): Transaction {
+  const slice = excerptSlice(state.schema, excerpt);
+  const { $to, empty } = state.selection;
+  const at = $to.pos;
+  if (empty && source?.navigation === 'cursor' && locate(state.doc, excerpt, source)?.from === at) {
+    const { firstChild, lastChild } = slice.content;
+    // Older cuts could remove the first element's opening entirely. Rebuild
+    // it before rejoining the surviving end of the range.
+    const needsOpening = slice.openStart === 1 && slice.openEnd === 1 && $to.depth > 0 && $to.parentOffset === 0 &&
+      firstChild && !firstChild.sameMarkup($to.parent) && lastChild?.sameMarkup($to.parent);
+    const tr = needsOpening
+      ? state.tr.replace($to.before(), at, new Slice(slice.content, 0, slice.openEnd))
+      : state.tr.replace(at, at, slice);
+    if (!tr.docChanged) throw new Error('The text cannot be restored at this position.');
+    const end = tr.mapping.map(at, 1);
+    return tr.setSelection(TextSelection.between(tr.doc.resolve(at), tr.doc.resolve(end))).scrollIntoView();
+  }
+
+  const nodes = slice.content;
   const after = $to.depth >= 1 ? $to.after(1) : $to.pos;
   const index = state.doc.resolve(after).index();
   if (nodes.size > 0 && state.doc.canReplace(index, index, nodes)) {
@@ -294,20 +401,14 @@ export function insertTransaction(state: EditorState, excerpt: Excerpt): Transac
     const from = Math.min(after + 1, end);
     return tr.setSelection(TextSelection.between(tr.doc.resolve(from), tr.doc.resolve(Math.max(from, end - 1)))).scrollIntoView();
   }
-  const at = $to.pos;
-  return state.tr.replaceRange(at, at, excerptSlice(schema, excerpt)).scrollIntoView();
+  return state.tr.replaceRange(at, at, slice).scrollIntoView();
 }
 
 /** Insert the excerpt (see insertTransaction) and return focus to the script. */
-export function insertExcerpt(editor: Editor, excerpt: Excerpt): void {
-  editor.view.dispatch(insertTransaction(editor.state, excerpt));
-  try {
-    (editor.view.dom as HTMLElement).focus({ preventScroll: true });
-  } catch {
-    editor.view.focus();
-  }
-  const at = editor.state.selection.from;
-  requestAnimationFrame(() => scrollToPosition(editor, at));
+export function insertExcerpt(editor: Editor, excerpt: Excerpt, source: TaskSource): void {
+  editor.view.dispatch(insertTransaction(editor.state, excerpt, source));
+  editor.view.focus();
+  scrollToSelection(editor);
 }
 
 // ── Drawing an excerpt ──

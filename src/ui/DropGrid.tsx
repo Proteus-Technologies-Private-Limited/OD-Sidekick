@@ -7,8 +7,7 @@ import { useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { useTranslation } from 'react-i18next';
 import { PLUGIN_ID, type TaskKind, type TaskType } from '../model';
-import { captureDrop } from '../script';
-import { fileCapture, fileSelection, typeLabel, type FileResult } from '../actions';
+import { canFile, fileSelection, typeLabel, type FileResult } from '../actions';
 import { TypeIcon } from './icons';
 
 interface Props {
@@ -52,13 +51,7 @@ export function DropGrid({ editor, types, hasSelection, onFiled }: Props) {
     e.stopPropagation();
     setOver(null);
     setDepth(0);
-    if (!editor || editor.isDestroyed) return onFiled({ ok: false, error: t('errors.noEditor') });
-    try {
-      const capture = captureDrop(editor, e.dataTransfer);
-      onFiled(capture ? fileCapture(capture, type.id) : { ok: false, error: t('errors.dropFailed') });
-    } catch (err) {
-      onFiled({ ok: false, error: err instanceof Error ? err.message : String(err) });
-    }
+    onFiled(fileSelection(editor, type.id, e.dataTransfer));
   };
 
   return (
@@ -76,29 +69,32 @@ export function DropGrid({ editor, types, hasSelection, onFiled }: Props) {
         <div key={group.kind} className="sk-drop__group">
           <h3 className="sk-drop__heading">{group.label}</h3>
           <div className="sk-drop__chips">
-            {group.types.map((type) => (
-              <button
-                key={type.id}
-                type="button"
-                className={`sk-chip${over === type.id ? ' sk-chip--over' : ''}`}
-                style={{ '--sk-type-color': type.color } as React.CSSProperties}
-                title={type.hint || typeLabel(type)}
-                aria-disabled={!hasSelection}
-                onClick={() => onFiled(fileSelection(editor, type.id))}
-                onDragEnter={(e) => { if (acceptsDrag(e)) { e.preventDefault(); setOver(type.id); } }}
-                onDragOver={(e) => {
-                  if (!acceptsDrag(e)) return;
-                  e.preventDefault();
-                  e.dataTransfer.dropEffect = 'copy';
-                  if (over !== type.id) setOver(type.id);
-                }}
-                onDragLeave={() => setOver((current) => (current === type.id ? null : current))}
-                onDrop={(e) => drop(e, type)}
-              >
-                <TypeIcon icon={type.icon} />
-                <span>{typeLabel(type)}</span>
-              </button>
-            ))}
+            {group.types.map((type) => {
+              const action = t(type.scriptLink === 'none' ? 'panel.noScriptLink' : type.textAction === 'move' ? 'panel.moveText' : 'panel.copyText');
+              return (
+                <button
+                  key={type.id}
+                  type="button"
+                  className={`sk-chip${over === type.id ? ' sk-chip--over' : ''}`}
+                  style={{ '--sk-type-color': type.color } as React.CSSProperties}
+                  title={type.hint ? `${type.hint} ${action}` : action}
+                  aria-disabled={!canFile(editor, type)}
+                  onClick={() => { if (canFile(editor, type)) onFiled(fileSelection(editor, type.id)); }}
+                  onDragEnter={(e) => { if (type.scriptLink !== 'none' && acceptsDrag(e)) { e.preventDefault(); setOver(type.id); } }}
+                  onDragOver={(e) => {
+                    if (type.scriptLink === 'none' || !acceptsDrag(e)) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = type.textAction === 'copy' ? 'copy' : 'move';
+                    if (over !== type.id) setOver(type.id);
+                  }}
+                  onDragLeave={() => setOver((current) => (current === type.id ? null : current))}
+                  onDrop={(e) => { if (type.scriptLink !== 'none' && acceptsDrag(e)) drop(e, type); }}
+                >
+                  <TypeIcon icon={type.icon} />
+                  <span>{typeLabel(type)}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       ))}

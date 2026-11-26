@@ -40,7 +40,7 @@ documentation only.
 |---|---|
 | `panels` — `right-sidebar` | `ui/SidekickPanel.tsx`: drop grid, task list, type manager |
 | `panels` — `status-bar` | `ui/StatusBarItem.tsx`: pending count, opens the panel |
-| `menuItems` — Tools, with `children` | Show Sidekick; Add Selection to To Do / Hold for Later; Add Selection To ▸ every visible type (a getter, so it follows the script's types) |
+| `menuItems` — Tools, with `children` | Show Sidekick; Add to To Do / Hold for Later; Add Task To ▸ every visible type (a getter, so it follows the script's types) |
 | `editorExtensions` | `outputs.ts` `SidekickShortcuts`: ⌥⌘T / ⌥⌘K. Key bindings only — no nodes or marks |
 | `reports` | `outputs.ts` `report`: Tools → Analytics → Reports, CSV and PDF for free |
 | `exporters` | `outputs.ts` `exporter`: File → Export → Sidekick Tasks (.md) |
@@ -58,13 +58,13 @@ the script and goes only where the script goes.
 `model.ts` defines the record stored under the plugin id:
 
 ```ts
-{ version: 1, tasks: Task[], customTypes: TaskType[], hiddenTypeIds: string[] }
+{ version: 2, tasks: Task[], customTypes: TaskType[], hiddenTypeIds: string[], typeOverrides: Record<string, TaskTypeBehavior> }
 ```
 
 A task holds its subject, note, status, timestamps, its **excerpt** — the
 selection as a ProseMirror slice in JSON (`content`, `openStart`, `openEnd`)
-plus plain text — and its **source** (scene heading, scene uid, scene index,
-element type).
+plus plain text — and its **source** (scene identity, navigation mode and,
+when linked, a scene-relative offset with surrounding text).
 
 - **Why a slice in JSON, not HTML:** it keeps every element type and mark
   exactly, is rebuilt with the script's own schema to draw or insert it, and
@@ -73,16 +73,15 @@ element type).
   a plugin's mark or node opens **blank** anywhere that plugin is missing
   (ProseMirror rejects unknown types). Document data is opaque to core, so the
   script always opens, and core keeps the entry even without the plugin.
-- **Why tasks are found by text, not position:** positions move with every
-  edit, and FDX/Fountain round trips renumber everything (and drop scene
-  uids). `script.ts` `locate()` searches the excerpt's first line inside the
-  scene it came from (by uid, then heading text and index), then anywhere,
-  and falls back to the scene heading.
+- `script.ts` `locate()` resolves the scene by uid, then by heading and index.
+  It uses nearby text to recover the saved position after edits inside the
+  scene. Copied excerpts match across formatting, line breaks and elements.
+  Older tasks without an anchor can fall back to the scene heading.
 
-**Go to** selects the whole first line of the excerpt where it is found, then
-scrolls the page's own container to it (`script.ts` `scrollToPosition`):
-ProseMirror's `scrollIntoView` does not move OpenDraft's paginated page. Insert
-brings what it put in into view the same way.
+**Go to** selects the copied range or places the cursor at the saved position,
+then scrolls the editor's page container. On narrow layouts it dismisses the
+panel overlay and highlights the selection without raising the keyboard.
+Unlinked tasks have no Go to button.
 
 `data.ts` normalises whatever the script holds (missing, older or hand-edited)
 into a valid record and never throws; changes are pure functions applied by
@@ -96,19 +95,17 @@ another machine has the same types.
 
 Four routes, one code path (`actions.ts`):
 
-1. **Drag** a selection onto a type chip. The drop reads ProseMirror's own
-   drag slice (`view.dragging.slice`), which has the exact nodes and marks;
-   for a drag from elsewhere it parses `text/html` through the screenplay
-   schema (in an inert `<template>`), then falls back to `text/plain`. The
-   editor keeps its text: ProseMirror only deletes a dragged range when the
-   drop lands back inside the editor.
-2. **Tap/click** a type chip: files the current selection. This is the route
-   on touch screens, where web views rarely start a drag from selected text.
+1. **Drag** a selection onto a type chip. Sidekick identifies a drag from the
+   current editor and captures its original selection with formatting. A copy
+   type also accepts an outside drop, parsing `text/html` through the screenplay
+   schema and falling back to `text/plain`.
+2. **Tap/click** a type chip. Selection-optional types use the cursor when
+   there is no selection. Unlinked types create a standalone task.
 3. **Tools → Sidekick** menu items.
 4. **Keyboard:** ⌥⌘T / ⌥⌘K.
 
-A selection is capped at 20,000 characters so a stray Select All cannot bloat
-the script.
+Move types save the excerpt before the editor deletes it and record the new
+cursor position. A selection is capped at 20,000 characters.
 
 ## Drawing excerpts
 

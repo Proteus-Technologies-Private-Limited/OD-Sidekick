@@ -17,8 +17,11 @@
 }
 .sk-panel *, .sk-panel *::before, .sk-panel *::after { box-sizing: border-box; }
 
+.plugin-panel-tabs__content[data-plugin-panel='od-sidekick-panel'] > .plugin-panel-tabs__close[data-panel-popout] {
+  right: 36px;
+}
 .sk-panel__header {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px;
   flex-shrink: 0;
   /* Room on the end side for core's own pop-out and close buttons. */
   padding: 10px 64px 8px 12px;
@@ -151,6 +154,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .sk-card__actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.ProseMirror .sk-script-selection { background: color-mix(in srgb, var(--fd-accent, #4a9eff) 36%, transparent); }
 
 .sk-action, .sk-icon-button, .sk-link, .sk-status {
   display: inline-flex; align-items: center; gap: 4px;
@@ -170,7 +174,7 @@
 .sk-action--danger:hover { color: var(--fd-error-text, #ff6b6b); }
 .sk-action svg { font-size: 11px; }
 .sk-icon-button {
-  justify-content: center; width: 28px; height: 28px; padding: 0;
+  flex-shrink: 0; justify-content: center; width: 28px; height: 28px; padding: 0;
   background: transparent; border: 1px solid transparent; border-radius: 4px;
 }
 .sk-link { padding: 0; background: none; border: none; color: var(--fd-accent, #4a9eff); align-self: flex-start; }
@@ -211,6 +215,9 @@
 .sk-types__icon { color: var(--sk-type-color); display: inline-flex; width: 16px; justify-content: center; }
 .sk-types__name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sk-types__kind { color: var(--fd-text-muted, #9a9a9a); font-size: 11px; }
+.sk-types__row .sk-link { align-self: center; padding: 4px; }
+.sk-types__behavior { flex: 1 0 100%; display: grid; gap: 6px; padding: 6px 0; }
+.sk-types__behavior label { display: grid; gap: 2px; }
 .sk-types__new { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .sk-types__new .sk-input { flex: 1 1 140px; min-width: 0; }
 .sk-swatches { display: flex; gap: 4px; border: none; padding: 0; margin: 0; }
