@@ -3,6 +3,8 @@
 An example [OpenDraft](https://github.com/Proteus-Technologies-Private-Limited/OpenDraft)
 plugin, and a test that OpenDraft's plugin architecture does what it promises.
 
+![A tour of OD Sidekick: filing by drag, tap, menu and shortcut; statuses, notes and search; moving text out and putting it back; per-type settings; full-screen editing; report and export; phone size](docs/media/sidekick-demo.gif)
+
 The Sidekick keeps **to-dos and material held for later inside the script**:
 
 - Select part of the script and **drag it onto a task type** in the Sidekick
