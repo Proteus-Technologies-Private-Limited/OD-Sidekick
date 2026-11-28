@@ -20,8 +20,18 @@ The Sidekick keeps **to-dos and material held for later inside the script**:
 - **Go to** highlights the full copied selection or returns the caret to the
   saved location for moved text and cursor-only tasks. For moved text, use
   **Go to** followed by **Insert** to restore it in place.
-- Under **Task types**, choose whether each type copies or moves selected text
-  and whether it requires a selection, accepts a cursor, or needs no script link.
+- **Drag content back into the script.** Select any part of a task's content in
+  the Sidekick and drag it into the script (elements and formatting come with
+  it), or drag the whole of it by the handle on the task's card. Where there is
+  no dragging, **Insert** puts all of it below the cursor's element and
+  **Insert selection** puts the selected part at the cursor.
+- **Full screen** opens a task's content at script size to read and **edit**
+  (type, Enter, bold / italic / underline, element type, undo / redo). Changes
+  save as you type.
+- Under **Task types**, choose whether each type copies or moves selected text,
+  whether it requires a selection, accepts a cursor, or needs no script link,
+  and whether content **put back in the script is cleared from the Sidekick**
+  (a part clears only that part; a kept task with nothing left is removed).
   Hold for Later and Cut but Keep move text by default. To Do accepts a cursor,
   and Idea Bank can be used for standalone notes.
 - A status-bar count, a **Sidekick tasks** report (Tools → Analytics →
@@ -43,11 +53,15 @@ src/
   plugin.ts        the OpenDraftPlugin object — one field per extension point
   model.ts         task types (15 built in), tasks, the stored record
   data.ts          reading/changing the record through pluginRegistry document data
-  script.ts        capture a selection or drop, find it again, insert, draw
+  script.ts        capture a selection or drop, find it again, insert, draw,
+                   take a drop of excerpt content back into the script
+  excerptEditor.ts an excerpt as a small ProseMirror editor: select a part, clear
+                   a part, the editing commands and undo of the full-screen view
   actions.ts       commands shared by menu, panel, shortcuts and drops
   outputs.ts       report, Markdown exporter, keyboard shortcuts
   i18n.ts          English strings (namespace od-sidekick)
-  ui/              panel, task card, drop grid, type manager, status-bar item
+  ui/              panel, task card, excerpt view, full-screen dialog, drop grid,
+                   type manager, status-bar item
   *.test.ts        unit tests, run against the real core
 core.config.ts     where core is; package resolution for the tests
 vite.config.ts     core's own Vite config with this plugin built in
@@ -98,14 +112,16 @@ npm run dev                  # http://localhost:5175
 ```bash
 npm test                     # unit tests against core's registry, stores and schema
 npm run typecheck
-npm run build && npm run e2e # the real web app in Google Chrome (no server needed)
+npm run build && npm run e2e && npm run e2e:putback  # the real web app in Google Chrome (no server needed)
 npm run package && npm run runtime-e2e  # plain core loading the plugin folder
 ```
 
 `npm run e2e` serves `dist/` through request interception and drives your
 installed Google Chrome with a throwaway profile: filing by drag and by tap,
 the formatted excerpt, a Fountain export → import round trip of the tasks, and
-the panel at phone size. Screenshots land in `test-script/output/e2e/`.
+the panel at phone size. `npm run e2e:putback` covers dragging a part or the
+whole of a task back into the script, the clear setting, Insert selection and
+the full-screen editor. Screenshots land in `test-script/output/e2e/`.
 
 Checked by hand on each app build: the desktop app (save, quit, reopen; Go to;
 Insert; menu and ⌥⌘T), the Android emulator (tap to file, save, force-stop,

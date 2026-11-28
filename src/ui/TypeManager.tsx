@@ -23,6 +23,15 @@ function BehaviorFields({ behavior, onChange }: { behavior: TaskTypeBehavior; on
       </label>
       {behavior.scriptLink !== 'none' && (
         <label>
+          {t('panel.afterInsert')}
+          <select className="sk-select" value={behavior.clearOnInsert ? 'clear' : 'keep'} onChange={(e) => onChange({ clearOnInsert: e.target.value === 'clear' })}>
+            <option value="keep">{t('panel.keepInSidekick')}</option>
+            <option value="clear">{t('panel.clearFromSidekick')}</option>
+          </select>
+        </label>
+      )}
+      {behavior.scriptLink !== 'none' && (
+        <label>
           {t('panel.selectedText')}
           <select className="sk-select" value={behavior.textAction} onChange={(e) => onChange({ textAction: e.target.value as TaskTypeBehavior['textAction'] })}>
             <option value="copy">{t('panel.copyText')}</option>

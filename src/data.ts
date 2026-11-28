@@ -67,6 +67,7 @@ function normalizeBehavior(raw: Record<string, unknown>, fallback: TaskTypeBehav
   return {
     textAction: raw.textAction === 'move' || raw.textAction === 'copy' ? raw.textAction : fallback.textAction,
     scriptLink: raw.scriptLink === 'required' || raw.scriptLink === 'optional' || raw.scriptLink === 'none' ? raw.scriptLink : fallback.scriptLink,
+    clearOnInsert: typeof raw.clearOnInsert === 'boolean' ? raw.clearOnInsert : fallback.clearOnInsert,
   };
 }
 
@@ -224,6 +225,14 @@ export function updateTask(data: SidekickData, id: string, patch: TaskPatch, now
       next.closedAt = closed ? (task.closedAt && task.status === next.status ? task.closedAt : now.toISOString()) : null;
       return next;
     }),
+  };
+}
+
+/** Replace a task's excerpt (an edit in the full-screen view, or part of it put back in the script). */
+export function setTaskExcerpt(data: SidekickData, id: string, excerpt: Excerpt, now = new Date()): SidekickData {
+  return {
+    ...data,
+    tasks: data.tasks.map((task) => task.id === id ? { ...task, excerpt, updatedAt: now.toISOString() } : task),
   };
 }
 

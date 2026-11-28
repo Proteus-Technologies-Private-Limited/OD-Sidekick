@@ -7,9 +7,10 @@ import type { EditorState } from '@tiptap/pm/state';
 import { pluginRegistry, resolvePluginText } from '@core/plugins/registry';
 import { i18next } from '@core/i18n';
 import { showToast } from '@core/components/Toast';
-import { addTask, readData, removeTask, updateData } from './data';
-import { findType, PANEL_ID, PLUGIN_ID, type Task, type TaskType } from './model';
-import { captureExternalDrop, captureSelection, draggedSelection, emptyExcerpt, moveSelection, sourceAt, unlinkedSource, type Capture } from './script';
+import { addTask, readData, removeTask, setTaskExcerpt, updateData, updateTask } from './data';
+import { findType, PANEL_ID, PLUGIN_ID, type Excerpt, type Task, type TaskType } from './model';
+import { withoutPart } from './excerptEditor';
+import { captureExternalDrop, captureSelection, draggedSelection, emptyExcerpt, moveSelection, onExcerptDrop, onExcerptDropRefused, sourceAt, unlinkedSource, type Capture, type ExcerptDrag } from './script';
 
 export const tr = (key: string, options?: Record<string, unknown>): string =>
   String(i18next.t(`${PLUGIN_ID}:${key}`, { ...options, defaultValue: key }));
@@ -121,3 +122,61 @@ export function canFile(editor: Editor | null, type: TaskType | undefined): bool
 export function currentEditor(): Editor | null {
   return pluginRegistry.getEditor();
 }
+
+// ── Putting a task's content back into the script ──
+
+/** The part of a task's excerpt that was put back; null when it was all of it. */
+export type PutBackPart = { from: number; to: number; text: string } | null;
+
+/**
+ * What happens to a task once its content (or a part of it) is back in the
+ * script: left alone, marked used, trimmed, or removed. The type's "clear
+ * after putting back" setting decides; a part that no longer matches the
+ * excerpt clears nothing, so an edit made meanwhile is never lost.
+ */
+export type PutBackPlan =
+  | { action: 'keep' }
+  | { action: 'use' }
+  | { action: 'trim'; excerpt: Excerpt }
+  | { action: 'remove' };
+
+export function planPutBack(editor: Editor | null, task: Task, type: TaskType | undefined, part: PutBackPart): PutBackPlan {
+  if (!type?.clearOnInsert) {
+    return !part && type?.kind === 'keep' && task.status === 'kept' ? { action: 'use' } : { action: 'keep' };
+  }
+  if (!editor || editor.isDestroyed) return { action: 'keep' };
+  const rest = withoutPart(editor.schema, task.excerpt, part);
+  if (!rest) return { action: 'keep' };
+  // A kept excerpt with nothing left has nothing left to keep; a to-do keeps its subject and note.
+  return !rest.text && type.kind === 'keep' ? { action: 'remove' } : { action: 'trim', excerpt: rest };
+}
+
+/** Apply a plan to the open script's record; returns an error message, or null. */
+export function applyPutBack(task: Task, plan: PutBackPlan): string | null {
+  if (plan.action === 'keep') return null;
+  return updateData((data) => {
+    if (plan.action === 'use') return updateTask(data, task.id, { status: 'used' });
+    if (plan.action === 'remove') return removeTask(data, task.id);
+    return setTaskExcerpt(data, task.id, plan.excerpt);
+  });
+}
+
+/** An excerpt from the Sidekick was dropped into the script: clear what the task's type says to clear. */
+function completeExcerptDrop(drag: ExcerptDrag): void {
+  const data = readData();
+  const task = data.tasks.find((item) => item.id === drag.taskId);
+  if (!task) return;
+  const type = findType(data, task.typeId);
+  const plan = planPutBack(currentEditor(), task, type, drag.part);
+  const error = applyPutBack(task, plan);
+  if (error) return void notify(tr('errors.saveFailed', { message: error }), 'error');
+  void notify(tr(plan.action === 'trim' || plan.action === 'remove' ? 'task.droppedCleared' : 'task.dropped'), 'success');
+}
+
+function explainRefusedDrop(reason: string): void {
+  const known = reason === 'readOnly' || reason === 'cannotDrop';
+  void notify(known ? tr(`errors.${reason}`) : tr('errors.insertFailed', { message: reason }), 'error');
+}
+
+onExcerptDrop(completeExcerptDrop);
+onExcerptDropRefused(explainRefusedDrop);

@@ -116,17 +116,62 @@ Four routes, one code path (`actions.ts`):
 Move types save the excerpt before the editor deletes it and record the new
 cursor position. A selection is capped at 20,000 characters.
 
+## Putting content back into the script
+
+Three routes, one rule for what the Sidekick keeps afterwards (`actions.ts`
+`planPutBack` / `applyPutBack`):
+
+1. **Drag a selected part.** `ui/ExcerptView.tsx` draws the excerpt in a
+   read-only ProseMirror view (`excerptEditor.ts`), so text in it can be
+   selected. ProseMirror writes the drag's HTML and text; the view then adds
+   `application/x-od-sidekick-excerpt` (JSON: task id, the part as a slice, and
+   where it sits in the excerpt). An end of the selection that takes a whole
+   element is closed, so a whole element dropped between lines stays an element,
+   while a part of a line goes into the line.
+2. **Drag the whole excerpt** by the handle on the card: the same payload, with
+   closed edges.
+3. **Insert / Insert selection** buttons (the route without dragging).
+
+The script side is one `handleDrop` prop on `sidekickScriptPlugin` (`script.ts`):
+it recognises the payload, places the slice with `dropPoint` + `replaceRange`
+(what ProseMirror does for a dropped slice), then calls the listener that
+`actions.ts` registers. An ordinary text or HTML drop from the same drag works
+without the plugin, through the HTML ProseMirror wrote.
+
+**Clearing.** `TaskTypeBehavior.clearOnInsert` (default off, set per type under
+Task types) decides it. Off: nothing is taken out; a whole kept excerpt put back
+is marked used, as before. On: the part that went back is removed from the
+excerpt (`withoutPart`: an element whose text was all taken goes with it, an
+element partly taken keeps the rest); when nothing is left a *keep* task is
+removed (the panel offers Undo for the button route), and a *track* task keeps
+its subject and note. If the excerpt no longer has the dragged text at those
+positions, nothing is cleared.
+
+## Full-screen view
+
+`ui/ExcerptDialog.tsx` is a portal over the app with an editable ProseMirror
+view of the same schema, shown at `--script-scale: 1`. Runtime plugins share
+only core's `state`, `model`, `view` and `transform` ProseMirror modules (not
+history, keymap or commands), so `excerptEditor.ts` has its own small commands
+(Enter, Shift-Enter, Backspace / Delete across elements, marks, element type)
+and snapshot undo / redo. Edits go to the task's excerpt through `setTaskExcerpt`
+500 ms after typing and when the view closes. The view is built once from the
+excerpt as it was when it opened, so a save never resets the caret.
+
 ## Drawing excerpts
 
-`ExcerptView` builds DOM with the script's own `DOMSerializer`, so excerpts
-carry the editor's element classes and marks, then shows them through core's
-own screenplay CSS at a reduced `--script-scale` / `--indent-scale`: a
-miniature of the page. If the schema cannot read an excerpt (a type the script
-no longer has), the plain text is shown.
+`ExcerptView` mounts a read-only ProseMirror view over a document of the
+script's own schema, so excerpts carry the editor's element classes and marks,
+then shows them through core's own screenplay CSS at a reduced `--script-scale`
+/ `--indent-scale`: a miniature of the page. If the schema cannot read an
+excerpt (a type the script no longer has), the plain text is shown. Note each
+excerpt is a `.ProseMirror` element in the panel: anything that looks for the
+script by that class alone (tests included) should scope to `.page .ProseMirror`.
 
 ## Touch and small screens
 
-- Every drag has a tap and a menu equivalent.
+- Every drag has a tap and a menu equivalent (Insert, Insert selection, Full
+  screen).
 - `@media (pointer: coarse)` enlarges chips, buttons, checkboxes and fields.
 - The panel is the right-sidebar plugin panel; on phones core shows it as its
   own sheet.

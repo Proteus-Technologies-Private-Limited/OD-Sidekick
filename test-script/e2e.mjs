@@ -41,6 +41,9 @@ function check(condition, message) {
 }
 
 async function serve(context) {
+  // Sidekick is an add-on that is off until the writer turns it on (Settings → Add-ons):
+  // remember that choice before the app starts, as core does when they make it.
+  await context.addInitScript(() => localStorage.setItem('opendraft:addons:preference:od-sidekick', 'true'));
   await context.route('**/*', async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== ORIGIN) return route.abort();
@@ -59,10 +62,10 @@ async function openSample(page) {
   await page.locator('.ProseMirror .dialogue').first().waitFor({ timeout: 30_000 });
 }
 
-/** Select the whole text of the nth element matching `selector` in the editor; returns its text and box. */
+/** Select the whole text of the nth element matching `selector` in the script (not in a Sidekick excerpt, which is a small editor too); returns its text and box. */
 async function selectElement(page, selector, nth = 0) {
   return page.evaluate(({ selector, nth }) => {
-    const el = document.querySelectorAll(`.ProseMirror ${selector}`)[nth];
+    const el = document.querySelectorAll(`.page .ProseMirror ${selector}`)[nth];
     if (!el) throw new Error(`no ${selector} #${nth} in the script`);
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -149,7 +152,7 @@ async function main() {
     // furniture that settles after load, which made the comparison flaky).
     // Core adds automatic extensions such as (CONT'D) a moment after load, so
     // they are left out of the comparison.
-    const scriptText = () => page.evaluate(() => [...document.querySelectorAll('.ProseMirror .screenplay-element')]
+    const scriptText = () => page.evaluate(() => [...document.querySelectorAll('.page .ProseMirror .screenplay-element')]
       .map((el) => el.textContent.replace(/\s*\(CONT'D\)/gi, '')));
     await page.evaluate(() => {
       const editor = document.querySelector('.ProseMirror').editor;

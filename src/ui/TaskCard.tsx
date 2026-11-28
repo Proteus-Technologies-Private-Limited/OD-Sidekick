@@ -5,11 +5,13 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/core';
 import { useTranslation } from 'react-i18next';
-import { FaCopy, FaCrosshairs, FaFileImport, FaStickyNote, FaTrash } from 'react-icons/fa';
+import { FaCopy, FaCrosshairs, FaExpand, FaFileImport, FaGripVertical, FaStickyNote, FaTrash } from 'react-icons/fa';
 import { updateData, updateTask, type TaskPatch } from '../data';
 import { KEEP_STATUSES, PANEL_ID, PLUGIN_ID, TRACK_STATUSES, type Task, type TaskType } from '../model';
-import { hasScriptSource, insertExcerpt, renderExcerpt, revealInScript } from '../script';
-import { notify, typeLabel } from '../actions';
+import { hasScriptSource, insertExcerpt, insertPart, renderExcerpt, revealInScript, writeExcerptDrag } from '../script';
+import { wholeExcerpt, type ExcerptPart } from '../excerptEditor';
+import { applyPutBack, notify, planPutBack, typeLabel } from '../actions';
+import { ExcerptDialog } from './ExcerptDialog';
 import { ExcerptView } from './ExcerptView';
 import { TypeIcon } from './icons';
 
@@ -33,6 +35,8 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
   const note = noteDraft ?? task.note;
   const [noteOpen, setNoteOpen] = useState(task.note !== '');
   const [copied, setCopied] = useState(false);
+  const [part, setPart] = useState<ExcerptPart | null>(null);
+  const [fullScreen, setFullScreen] = useState(false);
   const kind = type?.kind ?? 'track';
   const closed = task.status === 'done' || task.status === 'used';
 
@@ -79,15 +83,22 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
     }
   };
 
-  const insert = () => {
+  /**
+   * Put the whole excerpt, or the selected part of it, in the script, then do
+   * what the task type says about clearing it from the Sidekick.
+   */
+  const insert = (selected: ExcerptPart | null) => {
     if (!editor || editor.isDestroyed) return onError(t('errors.noEditor'));
     try {
-      insertExcerpt(editor, task.excerpt, task.source);
+      if (selected) insertPart(editor, selected.excerpt);
+      else insertExcerpt(editor, task.excerpt, task.source);
     } catch (err) {
       return onError(t('errors.insertFailed', { message: err instanceof Error ? err.message : String(err) }));
     }
-    // Something held for later has now been used.
-    if (kind === 'keep' && task.status === 'kept') save({ status: 'used' });
+    const plan = planPutBack(editor, task, type, selected && { from: selected.from, to: selected.to, text: selected.excerpt.text });
+    if (plan.action === 'remove') return onDelete(task);
+    const error = applyPutBack(task, plan);
+    if (error) onError(t('errors.saveFailed', { message: error }));
   };
 
   const copy = async () => {
@@ -113,6 +124,21 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
     }
   };
 
+  /** Drag the whole excerpt (with no selection to drag) by the card's handle. */
+  const dragWhole = (event: React.DragEvent<HTMLSpanElement>) => {
+    try {
+      const data = event.dataTransfer;
+      writeExcerptDrag(data, { taskId: task.id, excerpt: wholeExcerpt(task.excerpt), part: null });
+      data.setData('text/plain', task.excerpt.text);
+      data.effectAllowed = 'copyMove';
+      const card = event.currentTarget.closest('.sk-card');
+      if (card) data.setDragImage(card, 12, 12);
+    } catch (err) {
+      console.warn('[sidekick] could not start dragging the excerpt', err);
+      event.preventDefault();
+    }
+  };
+
   const statuses = kind === 'track' ? TRACK_STATUSES : KEEP_STATUSES;
   const canGoTo = hasScriptSource(task.excerpt, task.source);
   const hasExcerpt = Boolean(task.excerpt.text);
@@ -125,6 +151,18 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
       aria-labelledby={`${id}-subject`}
     >
       <div className="sk-card__head">
+        {hasExcerpt && (
+          <span
+            className="sk-grip"
+            draggable
+            role="img"
+            aria-label={t('task.dragHandle')}
+            title={t('task.dragHandleTitle')}
+            onDragStart={(e) => dragWhole(e)}
+          >
+            <FaGripVertical aria-hidden />
+          </span>
+        )}
         {kind === 'track' ? (
           <input
             type="checkbox"
@@ -169,7 +207,7 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
         {canGoTo && <span className="sk-card__scene" title={scene}>{scene}</span>}
       </div>
 
-      {hasExcerpt && <ExcerptView editor={editor} excerpt={task.excerpt} />}
+      {hasExcerpt && <ExcerptView editor={editor} excerpt={task.excerpt} taskId={task.id} onPart={setPart} />}
 
       {noteOpen && (
         <>
@@ -198,11 +236,19 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
         )}
         {hasExcerpt && (
           <>
-            <button type="button" className="sk-action" onClick={insert} title={t(task.source.navigation === 'cursor' ? 'task.insertMovedTitle' : 'task.insertTitle')}>
+            <button type="button" className="sk-action" onClick={() => insert(null)} title={t(task.source.navigation === 'cursor' ? 'task.insertMovedTitle' : 'task.insertTitle')}>
               <FaFileImport aria-hidden /> {t('task.insert')}
             </button>
+            {part && (
+              <button type="button" className="sk-action sk-action--accent" onClick={() => insert(part)} title={t('task.insertSelectionTitle')}>
+                <FaFileImport aria-hidden /> {t('task.insertSelection')}
+              </button>
+            )}
             <button type="button" className="sk-action" onClick={() => void copy()} aria-live="polite">
               <FaCopy aria-hidden /> {copied ? t('task.copied') : t('task.copy')}
+            </button>
+            <button type="button" className="sk-action" onClick={() => setFullScreen(true)} title={t('task.fullScreenTitle')}>
+              <FaExpand aria-hidden /> {t('task.fullScreen')}
             </button>
           </>
         )}
@@ -221,6 +267,7 @@ export function TaskCard({ task, type, types, editor, autoFocus, onDelete, onErr
           <FaTrash aria-hidden />
         </button>
       </div>
+      {fullScreen && <ExcerptDialog task={task} typeName={type ? typeLabel(type) : t('panel.other')} editor={editor} onClose={() => setFullScreen(false)} />}
     </article>
   );
 }

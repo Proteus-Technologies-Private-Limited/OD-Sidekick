@@ -14,6 +14,7 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "e2e": "node test-script/e2e.mjs",
+    "e2e:putback": "node test-script/e2e-putback.mjs",
     "package": "vite build -c vite.runtime.config.ts",
     "runtime-e2e": "node test-script/runtime-e2e.mjs"
   },
