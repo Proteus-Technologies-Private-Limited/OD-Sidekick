@@ -3,6 +3,8 @@
 An example [OpenDraft](https://github.com/Proteus-Technologies-Private-Limited/OpenDraft)
 plugin, and a test that OpenDraft's plugin architecture does what it promises.
 
+![OD Sidekick: drag content back, clear per task type, full-screen editing](docs/media/sidekick-demo.gif)
+
 The Sidekick keeps **to-dos and material held for later inside the script**:
 
 - Select part of the script and **drag it onto a task type** in the Sidekick
