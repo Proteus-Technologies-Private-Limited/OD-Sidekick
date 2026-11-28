@@ -7,7 +7,7 @@
  * script never depends on the Sidekick being installed to open.
  */
 import { Extension } from '@tiptap/core';
-import type { PluginExporter, PluginReport, ReportTable } from '@core/plugins/registry';
+import { pluginRegistry, type PluginExporter, type PluginReport, type ReportTable } from '@core/plugins/registry';
 import { readData } from './data';
 import { DEFAULT_KEEP_TYPE_ID, DEFAULT_TYPE_ID, findType, isPending, PLUGIN_ID, type SidekickData, type Task } from './model';
 import { fileSelectionWithFeedback, tr, typeLabel } from './actions';
@@ -40,9 +40,9 @@ export function buildReport(data: SidekickData, title: string): ReportTable {
 
 export const report: PluginReport = {
   id: 'od-sidekick-tasks',
-  label: 'Sidekick tasks',
+  label: 'Sidekick tasks', // i18n-ignore: fallback for report.label
   labelKey: `${PLUGIN_ID}:report.label`,
-  description: 'Every to-do and kept excerpt, with its status and scene.',
+  get description() { return tr('report.description'); },
   build: ({ title }) => buildReport(readData(), title),
 };
 
@@ -70,7 +70,7 @@ export function toMarkdown(data: SidekickData, title: string): string {
 
 export const exporter: PluginExporter = {
   id: 'od-sidekick-markdown',
-  label: 'Sidekick Tasks (.md)',
+  label: 'Sidekick Tasks (.md)', // i18n-ignore: fallback for export.label
   labelKey: `${PLUGIN_ID}:export.label`,
   extension: 'md',
   filterName: 'Markdown',
@@ -85,8 +85,8 @@ export const SidekickShortcuts = Extension.create({
   },
   addKeyboardShortcuts() {
     return {
-      'Mod-Alt-t': () => fileSelectionWithFeedback(this.editor, DEFAULT_TYPE_ID),
-      'Mod-Alt-k': () => fileSelectionWithFeedback(this.editor, DEFAULT_KEEP_TYPE_ID),
+      'Mod-Alt-t': () => pluginRegistry.isActive(PLUGIN_ID) && fileSelectionWithFeedback(this.editor, DEFAULT_TYPE_ID),
+      'Mod-Alt-k': () => pluginRegistry.isActive(PLUGIN_ID) && fileSelectionWithFeedback(this.editor, DEFAULT_KEEP_TYPE_ID),
     };
   },
 });

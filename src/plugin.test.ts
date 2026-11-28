@@ -6,7 +6,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Editor } from '@tiptap/core';
 import { EditorState, TextSelection, type Transaction } from '@tiptap/pm/state';
-import { PluginRegistry, pluginRegistry } from '@core/plugins/registry';
+import { ADDON_PREFERENCE_PREFIX, PluginRegistry, pluginRegistry } from '@core/plugins/registry';
 import { usePluginDataStore } from '@core/stores/pluginDataStore';
 import { exportFountain } from '@core/utils/fountainExporter';
 import { exportFDX } from '@core/utils/fdxExporter';
@@ -43,6 +43,7 @@ describe('registration', () => {
   it('contributes a panel, a status item, a Tools menu, a report, an exporter and shortcuts', () => {
     const registry = new PluginRegistry();
     registry.register(sidekickPlugin);
+    expect(registry.isAddOnEnabled(PLUGIN_ID)).toBe(true);
     expect(registry.getPanels('right-sidebar').map((p) => p.id)).toEqual([PANEL_ID]);
     expect(registry.getPanels('status-bar')).toHaveLength(1);
     const menu = registry.getMenuItems('Tools')[0];
@@ -52,6 +53,21 @@ describe('registration', () => {
     expect(registry.getReports().map((r) => r.id)).toEqual(['od-sidekick-tasks']);
     expect(registry.getExporters().map((e) => e.extension)).toEqual(['md']);
     expect(registry.getEditorExtensions().map((e) => e.name)).toEqual(['odSidekickShortcuts']);
+  });
+
+  it('respects a saved choice to turn Sidekick off', async () => {
+    const registry = new PluginRegistry();
+    registry.register(sidekickPlugin);
+    await registry.disableAddOn(PLUGIN_ID);
+    try {
+      const restarted = new PluginRegistry();
+      restarted.register(sidekickPlugin);
+      expect(restarted.isAddOnEnabled(PLUGIN_ID)).toBe(false);
+      expect(restarted.getMenuItems('Tools')).toEqual([]);
+    } finally {
+      await registry.enableAddOn(PLUGIN_ID);
+      localStorage.removeItem(ADDON_PREFERENCE_PREFIX + PLUGIN_ID);
+    }
   });
 
   it('brings its own words', () => {
