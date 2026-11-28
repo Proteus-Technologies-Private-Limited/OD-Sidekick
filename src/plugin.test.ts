@@ -40,10 +40,21 @@ beforeEach(() => {
 });
 
 describe('registration', () => {
-  it('contributes a panel, a status item, a Tools menu, a report, an exporter and shortcuts', () => {
+  it('contributes nothing until the writer turns it on', () => {
     const registry = new PluginRegistry();
     registry.register(sidekickPlugin);
-    expect(registry.isAddOnEnabled(PLUGIN_ID)).toBe(true);
+    expect(registry.isAddOnEnabled(PLUGIN_ID)).toBe(false);
+    expect(registry.isAddOnSuggested(PLUGIN_ID)).toBe(false);
+    expect(registry.getAddOns().map((p) => p.id)).toEqual([PLUGIN_ID]);
+    expect(registry.getPanels('right-sidebar')).toEqual([]);
+    expect(registry.getMenuItems('Tools')).toEqual([]);
+    expect(registry.getEditorExtensions()).toEqual([]);
+  });
+
+  it('contributes a panel, a status item, a Tools menu, a report, an exporter and shortcuts once on', async () => {
+    const registry = new PluginRegistry();
+    registry.register(sidekickPlugin);
+    await registry.enableAddOn(PLUGIN_ID);
     expect(registry.getPanels('right-sidebar').map((p) => p.id)).toEqual([PANEL_ID]);
     expect(registry.getPanels('status-bar')).toHaveLength(1);
     const menu = registry.getMenuItems('Tools')[0];
@@ -55,17 +66,21 @@ describe('registration', () => {
     expect(registry.getEditorExtensions().map((e) => e.name)).toEqual(['odSidekickShortcuts']);
   });
 
-  it('respects a saved choice to turn Sidekick off', async () => {
+  it('remembers the writer turning it on, and then off again', async () => {
     const registry = new PluginRegistry();
     registry.register(sidekickPlugin);
-    await registry.disableAddOn(PLUGIN_ID);
     try {
+      await registry.enableAddOn(PLUGIN_ID);
       const restarted = new PluginRegistry();
       restarted.register(sidekickPlugin);
-      expect(restarted.isAddOnEnabled(PLUGIN_ID)).toBe(false);
-      expect(restarted.getMenuItems('Tools')).toEqual([]);
+      expect(restarted.isAddOnEnabled(PLUGIN_ID)).toBe(true);
+
+      await restarted.disableAddOn(PLUGIN_ID);
+      const again = new PluginRegistry();
+      again.register(sidekickPlugin);
+      expect(again.isAddOnEnabled(PLUGIN_ID)).toBe(false);
+      expect(again.getMenuItems('Tools')).toEqual([]);
     } finally {
-      await registry.enableAddOn(PLUGIN_ID);
       localStorage.removeItem(ADDON_PREFERENCE_PREFIX + PLUGIN_ID);
     }
   });

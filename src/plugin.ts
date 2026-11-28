@@ -2,11 +2,10 @@
  * The OD Sidekick plugin: one `OpenDraftPlugin` object. Each field is one of
  * core's extension points; see core's docs/PLUGIN_DEVELOPMENT.md.
  *
- * An add-on that is on until the writer turns it off in Settings → Add-ons.
- * Nothing leaves the device (`staysOnDevice`), so its own default may start
- * it; core's rule is that a default never starts an add-on that sends text
- * away or has settings to ask for. The tasks live in the script and travel
- * wherever the script is saved or shared.
+ * An add-on like any other: off until the writer turns it on in Settings →
+ * Add-ons, which shows its description and privacy statement first. No
+ * default turns it on. The tasks live in the script and travel wherever the
+ * script is saved or shared, and stay there while Sidekick is off.
  */
 import { createElement } from 'react';
 import { FaTasks } from 'react-icons/fa';
@@ -43,9 +42,7 @@ export const sidekickPlugin: OpenDraftPlugin = {
   nameKey: key('plugin.name'),
   version: '0.1.0',
   optIn: true,
-  defaultEnabled: true,
   privacy: 'Sidekick makes no network requests. Tasks travel with the script when you sync, share or export it.',
-  staysOnDevice: true,
   description: 'Keep to-dos and material held for later inside the script.',
   descriptionKey: key('plugin.description'),
 
