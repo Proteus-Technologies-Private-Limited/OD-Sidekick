@@ -137,6 +137,14 @@
 .sk-card--closed { opacity: 0.62; }
 .sk-card--closed .sk-subject { text-decoration: line-through; }
 .sk-card__head { display: flex; align-items: center; gap: 6px; }
+.sk-grip {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 24px; margin-inline-start: -4px; flex-shrink: 0;
+  color: var(--fd-text-muted, #9a9a9a); cursor: grab; touch-action: none;
+}
+.sk-grip:hover { color: var(--sk-type-color); }
+.sk-grip:active { cursor: grabbing; }
+.sk-grip svg { font-size: 11px; }
 .sk-check { width: 16px; height: 16px; margin: 0; accent-color: var(--sk-type-color); flex-shrink: 0; cursor: pointer; }
 .sk-card__kind-icon { color: var(--sk-type-color); display: inline-flex; flex-shrink: 0; }
 .sk-subject {
@@ -171,6 +179,7 @@
   outline: 2px solid var(--fd-accent, #4a9eff); outline-offset: 1px;
 }
 .sk-action:disabled { opacity: 0.5; cursor: default; }
+.sk-action--accent { border-color: var(--fd-accent, #4a9eff); color: var(--fd-accent, #4a9eff); }
 .sk-action--danger:hover { color: var(--fd-error-text, #ff6b6b); }
 .sk-action svg { font-size: 11px; }
 .sk-icon-button {
@@ -199,7 +208,10 @@
 }
 .sk-excerpt .screenplay-element { line-height: 1.25; }
 .sk-excerpt .scene-heading { margin-top: 0; }
-.sk-excerpt > :first-child { margin-top: 0 !important; }
+.sk-excerpt > :first-child, .sk-excerpt > .ProseMirror > :first-child { margin-top: 0 !important; }
+/* The excerpt is a ProseMirror view: no outline, no editor padding, and its text can be selected and dragged. */
+.sk-excerpt .ProseMirror { outline: none; min-height: 1em; white-space: pre-wrap; cursor: text; }
+.sk-excerpt .ProseMirror ::selection { background: color-mix(in srgb, var(--fd-accent, #4a9eff) 40%, transparent); }
 .sk-excerpt--plain { white-space: pre-wrap; font-family: inherit; font-size: 12px; }
 .sk-excerpt--folded {
   max-height: 7.5em;
@@ -253,4 +265,60 @@
   .sk-icon-button { width: 38px; height: 38px; }
   .sk-check { width: 22px; height: 22px; }
   .sk-select, .sk-input { min-height: 36px; }
+}
+
+/* ── Full-screen view of a task's content ── */
+.sk-dialog {
+  position: fixed; inset: 0; z-index: 9000;
+  display: flex; flex-direction: column;
+  background: var(--fd-bg, #1e1e1e); color: var(--fd-text, #e0e0e0);
+  font-size: 13px; line-height: 1.4;
+  /* Clear the system bars on phones. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  box-sizing: border-box;
+}
+.sk-dialog *, .sk-dialog *::before, .sk-dialog *::after { box-sizing: border-box; }
+.sk-dialog__header {
+  display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+  padding: 10px 16px; border-bottom: 1px solid var(--fd-border, rgba(255, 255, 255, 0.1));
+}
+.sk-dialog__heading { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.sk-dialog__title { margin: 0; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sk-dialog__type { color: var(--fd-text-muted, #9a9a9a); font-size: 12px; }
+.sk-dialog__saved { color: var(--fd-text-muted, #9a9a9a); font-size: 12px; white-space: nowrap; }
+.sk-dialog__toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; flex-shrink: 0;
+  padding: 6px 16px; border-bottom: 1px solid var(--fd-border, rgba(255, 255, 255, 0.08));
+}
+.sk-dialog__toolbar .sk-icon-button { border-color: var(--fd-border, rgba(255, 255, 255, 0.12)); }
+.sk-dialog__toolbar .sk-icon-button[aria-pressed='true'] { background: var(--fd-overlay-medium, rgba(255, 255, 255, 0.16)); border-color: var(--fd-accent, #4a9eff); }
+.sk-dialog__toolbar .sk-icon-button:disabled { opacity: 0.4; cursor: default; }
+.sk-dialog__sep { width: 1px; align-self: stretch; margin: 2px 6px; background: var(--fd-border, rgba(255, 255, 255, 0.12)); }
+.sk-dialog .sk-banner { margin: 8px 16px 0; flex-shrink: 0; }
+.sk-dialog__scroll { flex: 1; min-height: 0; overflow: auto; padding: 24px 16px; background: var(--fd-overlay-subtle, rgba(255, 255, 255, 0.03)); }
+.sk-dialog__page { margin: 0 auto; }
+.sk-dialog__help { flex-shrink: 0; padding: 6px 16px; border-top: 1px solid var(--fd-border, rgba(255, 255, 255, 0.08)); }
+
+/* The content at the script's own size: a text area as wide as the page's. */
+.sk-excerpt--page {
+  --script-scale: 1;
+  --indent-scale: 1;
+  width: min(100%, 6in);
+  min-height: 60vh;
+  padding: 0.5in 0.4in;
+  font-size: 16px;
+  line-height: 1.2;
+  overflow: visible;
+  border-radius: 2px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
+}
+.sk-excerpt--page .ProseMirror { min-height: 50vh; }
+/* On a phone the page's indents would not fit: shrink the script, not the screen. */
+@media (max-width: 700px) {
+  .sk-excerpt--page { --script-scale: 0.6; --indent-scale: 0.5; font-size: 12px; padding: 16px 12px; }
+  .sk-dialog__header, .sk-dialog__toolbar, .sk-dialog__help { padding-inline: 10px; }
+  .sk-dialog__scroll { padding: 12px 6px; }
+}
+@media (pointer: coarse) {
+  .sk-grip { width: 24px; height: 36px; }
 }

@@ -8,6 +8,7 @@
  */
 import { DOMParser as PMDOMParser, DOMSerializer, Fragment, Slice, type Schema, type Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey, Selection, TextSelection, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { dropPoint } from '@tiptap/pm/transform';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import type { Editor } from '@tiptap/core';
 import type { Excerpt, SourceAnchor, TaskSource } from './model';
@@ -62,7 +63,7 @@ export function sourceAt(doc: PMNode, pos: number, navigation: 'selection' | 'cu
   };
 }
 
-function excerptFromSlice(slice: Slice): Excerpt | null {
+export function excerptFromSlice(slice: Slice): Excerpt | null {
   const text = textOf(slice);
   if (!text) return null;
   if (text.length > MAX_EXCERPT_CHARS) {
@@ -317,6 +318,93 @@ export function draggedSelection(editor: Editor, data: DataTransfer): EditorStat
   return drag && data.getData(dragMime) === drag.token ? drag.state : null;
 }
 
+// ── Dragging an excerpt, or part of one, back into the script ──
+
+/** What the Sidekick puts on a drag out of a task (JSON), so the script can take it exactly. */
+export const EXCERPT_MIME = 'application/x-od-sidekick-excerpt';
+
+export interface ExcerptDrag {
+  taskId: string;
+  excerpt: Excerpt;
+  /** Where the dragged part sits in the task's excerpt; null for the whole excerpt. */
+  part: { from: number; to: number; text: string } | null;
+}
+
+export function writeExcerptDrag(data: DataTransfer, drag: ExcerptDrag): void {
+  data.setData(EXCERPT_MIME, JSON.stringify(drag));
+}
+
+export function readExcerptDrag(data: DataTransfer | null): ExcerptDrag | null {
+  if (!data || !Array.from(data.types ?? []).includes(EXCERPT_MIME)) return null;
+  try {
+    const raw = JSON.parse(data.getData(EXCERPT_MIME)) as Partial<ExcerptDrag>;
+    const excerpt = raw.excerpt;
+    if (!raw.taskId || !excerpt || !Array.isArray(excerpt.content) || typeof excerpt.text !== 'string') return null;
+    const part = raw.part && Number.isInteger(raw.part.from) && Number.isInteger(raw.part.to) && typeof raw.part.text === 'string' ? raw.part : null;
+    return {
+      taskId: String(raw.taskId),
+      excerpt: { content: excerpt.content, openStart: Number(excerpt.openStart) || 0, openEnd: Number(excerpt.openEnd) || 0, text: excerpt.text },
+      part,
+    };
+  } catch (err) {
+    console.warn('[sidekick] could not read what was dragged from the Sidekick', err);
+    return null;
+  }
+}
+
+/** Called after an excerpt dragged from the Sidekick has been dropped into the script. */
+export type ExcerptDropListener = (drag: ExcerptDrag) => void;
+let excerptDropListener: ExcerptDropListener | null = null;
+export function onExcerptDrop(listener: ExcerptDropListener | null): void {
+  excerptDropListener = listener;
+}
+
+/** Why a drop was refused, shown by the listener's owner; null when it went in. */
+export type ExcerptDropRefusal = (message: string) => void;
+let refusal: ExcerptDropRefusal | null = null;
+export function onExcerptDropRefused(listener: ExcerptDropRefusal | null): void {
+  refusal = listener;
+}
+
+/**
+ * Put a dragged excerpt in the script at the pointer, where ProseMirror would
+ * put a dropped slice: between elements for whole elements, inside the text
+ * for a part of one. Returns false when the drop is not ours.
+ */
+function dropExcerpt(view: Editor['view'], event: DragEvent): boolean {
+  const drag = readExcerptDrag(event.dataTransfer);
+  if (!drag) return false;
+  event.preventDefault();
+  if (!view.editable) {
+    refusal?.('readOnly');
+    return true;
+  }
+  try {
+    const at = view.posAtCoords({ left: event.clientX, top: event.clientY });
+    if (!at) return true;
+    const slice = excerptSlice(view.state.schema, drag.excerpt);
+    const pos = dropPoint(view.state.doc, at.pos, slice) ?? at.pos;
+    const tr = view.state.tr.replaceRange(pos, pos, slice);
+    if (!tr.docChanged) {
+      refusal?.('cannotDrop');
+      return true;
+    }
+    const end = tr.mapping.map(pos, 1);
+    view.dispatch(tr.setSelection(TextSelection.between(tr.doc.resolve(pos), tr.doc.resolve(end))).scrollIntoView().setMeta('uiEvent', 'drop'));
+    view.focus();
+  } catch (err) {
+    console.error('[sidekick] could not drop the excerpt into the script', err);
+    refusal?.(err instanceof Error ? err.message : String(err));
+    return true;
+  }
+  try {
+    excerptDropListener?.(drag);
+  } catch (err) {
+    console.error('[sidekick] the excerpt was dropped, but the Sidekick could not update its task', err);
+  }
+  return true;
+}
+
 export const sidekickScriptPlugin = new Plugin({
   key: highlightKey,
   state: {
@@ -328,7 +416,10 @@ export const sidekickScriptPlugin = new Plugin({
       return tr.docChanged || tr.selectionSet ? DecorationSet.empty : decorations;
     },
   },
-  props: { decorations: (state) => highlightKey.getState(state) },
+  props: {
+    decorations: (state) => highlightKey.getState(state),
+    handleDrop: (view, event) => dropExcerpt(view, event),
+  },
   view(view) {
     const start = (event: DragEvent) => {
       const dragging = view.dragging as (typeof view.dragging & { node?: TextSelection });
@@ -409,6 +500,18 @@ export function insertExcerpt(editor: Editor, excerpt: Excerpt, source: TaskSour
   editor.view.dispatch(insertTransaction(editor.state, excerpt, source));
   editor.view.focus();
   scrollToSelection(editor);
+}
+
+/**
+ * Put a part of an excerpt where the writer's cursor is, as pasting would:
+ * it replaces a selection, and a part of a line goes into the line.
+ */
+export function insertPart(editor: Editor, excerpt: Excerpt): void {
+  const { state } = editor;
+  const tr = state.tr.replaceSelection(excerptSlice(state.schema, excerpt));
+  if (!tr.docChanged) throw new Error('The text cannot be inserted at this position.');
+  editor.view.dispatch(tr.scrollIntoView());
+  editor.view.focus();
 }
 
 // ── Drawing an excerpt ──

@@ -23,6 +23,11 @@ export type ScriptLink = 'required' | 'optional' | 'none';
 export interface TaskTypeBehavior {
   textAction: TextAction;
   scriptLink: ScriptLink;
+  /**
+   * Whether content put back into the script (dragged or inserted) is cleared
+   * from the Sidekick. A part put back clears only that part.
+   */
+  clearOnInsert: boolean;
 }
 export type TrackStatus = 'open' | 'in-progress' | 'done';
 export type KeepStatus = 'kept' | 'used';
@@ -138,7 +143,7 @@ const builtInTypes: readonly Omit<TaskType, keyof TaskTypeBehavior>[] = [
 ];
 // i18n-ignore-end
 
-export const DEFAULT_BEHAVIOR: TaskTypeBehavior = { textAction: 'copy', scriptLink: 'required' };
+export const DEFAULT_BEHAVIOR: TaskTypeBehavior = { textAction: 'copy', scriptLink: 'required', clearOnInsert: false };
 
 const builtInBehavior: Record<string, Partial<TaskTypeBehavior>> = {
   todo: { scriptLink: 'optional' },
