@@ -10,6 +10,7 @@ import { BUILT_IN_TYPES, PLUGIN_ID } from './model';
 
 const types = Object.fromEntries(BUILT_IN_TYPES.map((type) => [type.id, { label: type.label, hint: type.hint }]));
 
+// i18n-ignore-start: English translation resource for Sidekick
 export const en = {
   plugin: {
     name: 'Sidekick',
@@ -138,6 +139,7 @@ export const en = {
   },
   types,
 };
+// i18n-ignore-end
 
 export function registerTranslations(): void {
   addPluginResources(PLUGIN_ID, { en });

@@ -4,7 +4,7 @@
  */
 import type { Editor } from '@tiptap/core';
 import type { EditorState } from '@tiptap/pm/state';
-import { pluginRegistry } from '@core/plugins/registry';
+import { pluginRegistry, resolvePluginText } from '@core/plugins/registry';
 import { i18next } from '@core/i18n';
 import { showToast } from '@core/components/Toast';
 import { addTask, readData, removeTask, updateData } from './data';
@@ -12,12 +12,11 @@ import { findType, PANEL_ID, PLUGIN_ID, type Task, type TaskType } from './model
 import { captureExternalDrop, captureSelection, draggedSelection, emptyExcerpt, moveSelection, sourceAt, unlinkedSource, type Capture } from './script';
 
 export const tr = (key: string, options?: Record<string, unknown>): string =>
-  String(i18next.t(`${PLUGIN_ID}:${key}`, options ?? {}));
+  String(i18next.t(`${PLUGIN_ID}:${key}`, { ...options, defaultValue: key }));
 
 /** The words for a type — its translation when it has one. */
 export function typeLabel(type: { label: string; labelKey?: string }): string {
-  if (type.labelKey && i18next.exists(type.labelKey)) return String(i18next.t(type.labelKey));
-  return type.label;
+  return resolvePluginText(type.labelKey, type.label);
 }
 
 /** Show the Sidekick in the right sidebar. */

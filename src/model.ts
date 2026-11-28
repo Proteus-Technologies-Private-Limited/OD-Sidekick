@@ -118,6 +118,7 @@ const t = (id: string) => ({ labelKey: `${PLUGIN_ID}:types.${id}.label`, hintKey
  * The task types every script starts with: ten to track and five to keep.
  * Colours are mid-tone so they read on both the light and dark themes.
  */
+// i18n-ignore-start: built-in task names and hints seed the Sidekick translation resource
 const builtInTypes: readonly Omit<TaskType, keyof TaskTypeBehavior>[] = [
   { id: 'todo', label: 'To Do', hint: 'Anything that still needs doing here.', kind: 'track', color: '#4a9eff', icon: 'todo', builtIn: true, ...t('todo') },
   { id: 'rewrite', label: 'Rewrite', hint: 'Works in idea, not yet on the page.', kind: 'track', color: '#e8833a', icon: 'rewrite', builtIn: true, ...t('rewrite') },
@@ -135,6 +136,7 @@ const builtInTypes: readonly Omit<TaskType, keyof TaskTypeBehavior>[] = [
   { id: 'idea', label: 'Idea Bank', hint: 'A spark to develop later.', kind: 'keep', color: '#d1a03a', icon: 'idea', builtIn: true, ...t('idea') },
   { id: 'reference', label: 'Reference', hint: 'Keep for tone, research or inspiration.', kind: 'keep', color: '#6f8f6f', icon: 'reference', builtIn: true, ...t('reference') },
 ];
+// i18n-ignore-end
 
 export const DEFAULT_BEHAVIOR: TaskTypeBehavior = { textAction: 'copy', scriptLink: 'required' };
 

@@ -78,8 +78,9 @@ npm run package              # → build/runtime/od-sidekick/ (plugin.json, inde
 cp -R build/runtime/od-sidekick /path/to/OpenDraft/backend/plugins/
 ```
 
-Reload the web app: the Sidekick is there. Delete the folder (or rename it
-`_od-sidekick`) to remove or turn it off. OpenDraft's own build in
+Reload the web app: the Sidekick is there, on until the writer turns it off
+in Settings → Add-ons. Delete the folder (or rename it `_od-sidekick`) to
+remove it from the server. OpenDraft's own build in
 `backend/static` is never touched, and the server needs no restart. A plugin
 that fails is logged and skipped; it never stops OpenDraft from starting.
 Needs an OpenDraft with runtime plugin support (plugin API version 1).
