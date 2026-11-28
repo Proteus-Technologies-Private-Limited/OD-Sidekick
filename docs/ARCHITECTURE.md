@@ -50,18 +50,17 @@ documentation only.
 | `plugin-panel:open` event | `actions.ts` `openPanel()` |
 | core's `showToast` | `actions.ts` `notify()` |
 
-It is an **add-on** (`optIn`) that is **on by default** (`defaultEnabled`): the
-writer can turn it off, or back on, in Tools → System Settings → Add-ons, and
-turning it off leaves its tasks in the script. Its `privacy` statement says it
-makes no network requests, and `staysOnDevice: true` vouches for that. Core
-lets a default start an add-on on its own only under those conditions (no
-`settings` either). A saved choice, or an administrator's default, wins over
-`defaultEnabled`. The data lives in the script and goes only where the script
-goes.
+It is an **add-on** (`optIn`), **off until the writer turns it on** in Tools →
+System Settings → Add-ons, like every other add-on. Turning it on shows its
+description and its `privacy` statement (it makes no network requests). No
+bundled, manifest or administrator default turns it on; only the writer does.
+Turning it off removes its panel, menus and shortcuts and leaves its tasks in
+the script. The data lives in the script and goes only where the script goes.
 
 Official OpenDraft releases build Sidekick into every platform from this
 repository's `main` (core's `docs/RELEASE.md`, "Add-ons built into every
-platform"), so what is merged here ships with the next OpenDraft tag.
+platform"), so what is merged here ships with the next OpenDraft tag, off until each
+writer turns it on.
 
 ## Data
 
